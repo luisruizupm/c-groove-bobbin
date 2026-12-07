@@ -1,239 +1,249 @@
-# Carretes con ranura helicoidal en C
+# c-groove-bobbin: bobbins with a helical C groove
 
-**Español** | [English](README.en.md)
+**English** | [Español](README.es.md)
 
-Generación paramétrica de carretes para devanados de inductores y transformadores, con una o
-varias ranuras helicoidales en forma de C para encajar el cable, ranuras para bridas junto a la
-entrada y la salida de cada devanado, pestañas horizontales y nervios interiores opcionales.
-La misma geometría está implementada de tres formas:
+Parametric generation of bobbins for inductor and transformer windings, with one or more
+C-shaped helical grooves that hold the wire, slots for cable ties next to the entry and exit of
+each winding, horizontal flanges and optional inner ribs. The same geometry is implemented in
+three ways:
 
-| Carpeta | Qué es | Salida |
+| Folder | What it is | Output |
 |---|---|---|
-| `carrete/`, `Carrete.pyw` | Programa Python con interfaz gráfica (y línea de comandos) | STL estanco, listo para imprimir; parámetros para CATIA y Fusion |
-| `catia/Carrete.catvbs` | Macro de CATIA V5 (probada en V5R21) | CATPart con árbol de operaciones |
-| `fusion/Carrete/` | Script de Autodesk Fusion | Diseño paramétrico con historial |
-| `ejemplos/*.json` | Parámetros de ejemplo (los lee el programa Python y el script de Fusion) | |
+| `carrete/`, `Carrete.pyw` | Python program with a graphical interface (and command line) | Watertight STL, ready to print; parameters for CATIA and Fusion |
+| `catia/Carrete.catvbs` | CATIA V5 macro (tested on V5R21) | CATPart with a feature tree |
+| `fusion/Carrete/` | Autodesk Fusion script | Parametric design with history |
+| `ejemplos/*.json` | Example parameters (read by the Python program and the Fusion script) | |
 
-Las tres comparten parámetros y convenios y se comprueban unas contra otras:
-* la lógica (vueltas reales, pasos, cadena de alturas, ranuras de brida, pestañas, nervios) da
-  exactamente lo mismo en cientos de casos aleatorios;
-* con 1 y 2 devanados, sentidos D e I, extremos helicoidales y planos, pestañas y nervios, el
-  volumen exacto de CATIA y de Fusion coincide con el de la malla Python en menos de un 0,02 %;
-  los vértices del STL de CATIA quedan a menos de 0,003 mm de la malla Python y los de Fusion a
-  menos de 0,06 mm (en los dos sentidos; lo que queda es el facetado de los STL).
+The three share parameters and conventions and are checked against each other:
+* the logic (actual turns, pitches, height chain, tie slots, flanges, ribs) gives exactly the
+  same result in hundreds of random cases;
+* with 1 and 2 windings, D and I hands, helical and flat ends, flanges and ribs, the exact
+  volume from CATIA and Fusion matches the Python mesh within 0.02 %; the vertices of the CATIA
+  STL lie within 0.003 mm of the Python mesh and those of Fusion within 0.06 mm (in both
+  directions; what remains is the faceting of the STL files).
+
+The Python program is available in Spanish and English. The CATIA macro, the Fusion script and
+the parameter names (`ancho_int`, `vueltas`…) are in Spanish; the tables below explain them.
 
 ---
 
-## 1. Programa Python (STL directo)
+## 1. Python program (direct STL)
 
-### Instalación
-Python 3.10 o posterior y:
+### Installation
+Python 3.10 or later and:
 
 ```powershell
 pip install numpy manifold3d pillow matplotlib
 ```
-(Para las pruebas de `pruebas/` hacen falta además `scipy` y, para CATIA, `pywin32`.)
+(The tests in `pruebas/` also need `scipy` and, for CATIA, `pywin32`.)
 
-### Uso
-* Doble clic en `Carrete.pyw`, o `python -m carrete [parametros.json]`.
-* Edita los parámetros a la izquierda; **Actualizar vista** (o marca *Actualizar al editar*).
-  La pestaña *Vista 3D* se gira arrastrando, y el triedro de la esquina (X rojo, Y verde, Z azul)
-  gira con la pieza; *Secciones* muestra cortes x = 0, y = 0 y la planta
-  con el inicio (verde) y el final (rojo) de cada devanado.
-* **Cotas calculadas**: la altura total es la suma de pestaña inferior + margen inferior +
-  devanados + separaciones + margen superior + pestaña superior, así que una de ellas se deduce
-  de las demás. En *Cota que se calcula* eliges cuál: el paso (rellena la altura), la altura
-  total, el margen superior o los dos márgenes (devanados centrados). Esa cota se rellena sola,
-  en azul y sin poder editarse; con el paso calculado, la columna *Paso* de los devanados muestra
-  el paso de cada uno. Al cambiar de cota calculada la pieza no cambia: el valor que se veía pasa
-  a ser dato. La columna *Reales* da las vueltas reales y la cara de salida de cada devanado, y
-  bajo los nervios se muestra el núcleo usado y el alto de los nervios.
-* **Exportar STL…** guarda el STL y, al lado, un `.json` con los parámetros. El resumen indica
-  si el STL es estanco y variedad (se comprueba tal como queda en float32).
-* **CATIA / Fusion…** muestra los parámetros actuales listos para la macro de CATIA (la
-  `Sub Parametros()` completa) y para el script de Fusion (el diccionario `PARAMETROS`): se
-  pueden copiar o guardar como macro / script completos, listos para ejecutar.
-* **Guardar / Cargar parámetros…** para trabajar con `.json` (los antiguos con `angulo_inicio` o
-  `modo_paso` se siguen pudiendo cargar).
-* El desplegable **🌐 Idioma** de la barra cambia la interfaz y los mensajes entre español e
-  inglés sin perder los parámetros. La elección se recuerda en `~/.carrete.json`; la primera vez
-  se usa el idioma del sistema. En la línea de órdenes, `--idioma es|en` (o `--lang`).
-* Sin interfaz (se pueden combinar):
+### Usage
+* Double-click `Carrete.pyw`, or `python -m carrete [parameters.json]`.
+* Edit the parameters on the left; **Update view** (or tick *Update while editing*).
+  The *3D view* tab is rotated by dragging, and the triad in the corner (X red, Y green, Z blue)
+  turns with the part; *Sections* shows the x = 0 and y = 0 cuts and a top view with the start
+  (green) and end (red) of each winding.
+* **Computed dimension**: the total height is the sum of bottom flange + bottom margin +
+  windings + gaps + top margin + top flange, so one of them follows from the others. In
+  *Computed dimension* you choose which: the pitch (fills the height), the total height, the top
+  margin or both margins (windings centred). That value is filled in automatically, in blue and
+  read-only; with the computed pitch, the *Pitch* column of the windings shows each pitch.
+  Changing the computed dimension does not change the part: the value that was shown becomes an
+  input. The *Actual* column gives the actual turns and the exit face of each winding, and below
+  the ribs the core used and the rib height are shown.
+* **Export STL…** saves the STL and, next to it, a `.json` with the parameters. The summary says
+  whether the STL is watertight and manifold (checked as stored, in float32).
+* **CATIA / Fusion…** shows the current parameters ready for the CATIA macro (the whole
+  `Sub Parametros()`) and for the Fusion script (the `PARAMETROS` dictionary): they can be
+  copied, or saved as a complete macro / script ready to run.
+* **Save / Load parameters…** to work with `.json` files (old files with `angulo_inicio` or
+  `modo_paso` can still be loaded).
+* The **🌐 Language** drop-down in the toolbar switches the interface and messages between
+  Spanish and English without losing the parameters. The choice is remembered in
+  `~/.carrete.json`; the first time, the system language is used. On the command line,
+  `--lang es|en` (or `--idioma`).
+* Without the interface (options can be combined):
 
   ```powershell
-  python -m carrete parametros.json -o carrete.stl
+  python -m carrete parameters.json -o bobbin.stl --lang en
   ```
   ```powershell
-  python -m carrete parametros.json --catia Carrete_X.catvbs --fusion Carrete_X.py
+  python -m carrete parameters.json --catia Bobbin_X.catvbs --fusion Bobbin_X.py
   ```
   ```powershell
-  python -m carrete parametros.json --resumen --png vista.png
+  python -m carrete parameters.json --summary --png view.png --lang en
   ```
-  `--png` guarda una vista previa (dos isométricas opuestas y la planta). Las opciones tienen
-  también nombre en inglés: `--output` (= `-o`), `--summary` (= `--resumen`), `--lang`.
-  `--fusion Nombre.py` crea la carpeta `Nombre/` con `Nombre.py` y `Nombre.manifest` (Fusion
-  exige que el script esté en una carpeta con su mismo nombre).
+  `--png` saves a preview (two opposite isometric views and the top view).
+  `--fusion Name.py` creates the folder `Name/` with `Name.py` and `Name.manifest` (Fusion
+  requires the script to be in a folder with the same name). `--output` is the same as `-o`, and
+  `--summary` the same as `--resumen`.
 
-### Parámetros (mm y grados)
-| Parámetro | Significado |
+### Parameters (mm and degrees)
+| Parameter | Meaning |
 |---|---|
-| `ancho_int`, `fondo_int` | Hueco interior libre (X, Y). Las esquinas interiores tienen radio `radio_ext − pared` (o vivas si es ≤ 0); el resumen da el núcleo máximo de esquinas vivas que cabe. |
-| `pared` | Grosor de la pared que abraza el núcleo. |
-| `radio_ext` | Radio de acuerdo de la cara exterior de la pared (por donde dobla el cable). |
-| `altura` | Altura total del carrete (pestañas incluidas). |
-| `diam_cable` | Diámetro del cable (se puede cambiar por devanado). |
-| `holgura` | Holgura radial cable-ranura: radio de ranura = d/2 + holgura. |
-| `fondo_c` | Material entre el fondo de la ranura y la pared. |
-| `angulo_c` | Ángulo que abraza la C: 180° = media caña; > 180° = el cable entra a presión (clip). Se indica la abertura resultante. |
-| `land_min` | Pared mínima entre ranuras contiguas. |
-| `cota_calculada` | Qué cota de la altura se deduce de las demás: `paso` (el paso se calcula para llenar la altura, con el mismo hueco entre ranuras en todos los devanados), `altura` (altura total), `margen_sup` (margen superior) o `margenes` (los dos márgenes, iguales). En las tres últimas el paso de cada devanado es dato. |
-| `extremos` | `helicoidal`: la banda empieza y acaba siguiendo la hélice (no hay material bajo la primera vuelta ni sobre la última) y el cable entra y sale libre por encima/debajo de la rampa. `plano`: banda con caras horizontales; la ranura se prolonga recta por la tangente hasta salir de la banda por la esquina. |
-| `margen_inf`, `margen_sup` | Pared libre en los extremos del carrete (medida desde la pestaña, si la hay). |
-| `sep_devanados` | Separación entre devanados (se puede cambiar por devanado). |
-| `brida_ancho`, `brida_espesor`, `brida_holgura` | Bridas: cada ranura mide (ancho + 2·holgura) en horizontal × (espesor + 2·holgura) en vertical. Por defecto 5 × 1,5 mm, como en los carretes originales. |
-| `brida_dist` | Distancia desde el extremo de la cara (donde el cable entra en la ranura o sale de ella) hasta la ranura de brida. |
-| `pestana_inf`, `pestana_sup`, `pestana_entre` | Pestañas horizontales abajo, arriba y en el centro de cada hueco entre devanados. |
-| `pestana_vuelo`, `pestana_espesor` | Cuánto sobresale la pestaña de la cara exterior de la pared (es un desplazamiento del rectángulo redondeado: radio `radio_ext + vuelo`) y su espesor. |
-| `nervios` | Nervios interiores por cara (0 = ninguno), repartidos a lo largo de cada cara plana interior. Llegan hasta el núcleo y lo fijan: el hueco interior es mayor que el núcleo por los radios de acuerdo y sin nervios el carrete baila. |
-| `nervio_ancho` | Ancho de cada nervio. |
-| `nucleo_ancho`, `nucleo_fondo` | Núcleo en X e Y. 0 = el mayor que cabe con esquinas vivas (si das solo uno, el otro es el mayor que cabe con él). Si el núcleo no cabe por las esquinas, error. |
-| `nervio_holgura` | Holgura entre nervio y núcleo por cada lado (negativa = apriete). Alto del nervio = (interior − núcleo)/2 − holgura. |
-| `nervio_chaflan` | Chaflán de entrada a 45° arriba y abajo de la punta del nervio (como mucho 0,8 × alto). |
-| `res_angulo`, `res_circulo` | Resolución de la malla (solo programa Python). |
+| `ancho_int`, `fondo_int` | Free inner opening (X, Y). The inner corners have radius `radio_ext − pared` (sharp if ≤ 0); the summary gives the largest sharp-cornered core that fits. |
+| `pared` | Thickness of the wall around the core. |
+| `radio_ext` | Fillet radius of the outer face of the wall (where the wire bends). |
+| `altura` | Total height of the bobbin (flanges included). |
+| `diam_cable` | Wire diameter (can be changed per winding). |
+| `holgura` | Radial wire-groove clearance: groove radius = d/2 + clearance. |
+| `fondo_c` | Material between the bottom of the groove and the wall. |
+| `angulo_c` | Angle wrapped by the C: 180° = half-round; > 180° = the wire snaps in (clip). The resulting opening is reported. |
+| `land_min` | Minimum wall between adjacent grooves. |
+| `cota_calculada` | Which height dimension follows from the others: `paso` (the pitch is computed to fill the height, with the same gap between grooves in every winding), `altura` (total height), `margen_sup` (top margin) or `margenes` (both margins, equal). In the last three the pitch of each winding is an input. |
+| `extremos` | `helicoidal` (helical): the band starts and ends following the helix (no material under the first turn or over the last) and the wire enters and leaves freely above/below the ramp. `plano` (flat): band with horizontal faces; the groove continues straight along the tangent until it leaves the band at the corner. |
+| `margen_inf`, `margen_sup` | Free wall at the ends of the bobbin (measured from the flange, if any). |
+| `sep_devanados` | Gap between windings (can be changed per winding). |
+| `brida_ancho`, `brida_espesor`, `brida_holgura` | Cable ties: each slot measures (width + 2·clearance) horizontally × (thickness + 2·clearance) vertically. Default 5 × 1.5 mm, as in the original bobbins. |
+| `brida_dist` | Distance from the end of the face (where the wire enters or leaves the groove) to the tie slot. |
+| `pestana_inf`, `pestana_sup`, `pestana_entre` | Horizontal flanges at the bottom, at the top and in the middle of each gap between windings. |
+| `pestana_vuelo`, `pestana_espesor` | How far the flange sticks out from the outer face of the wall (an offset of the rounded rectangle: radius `radio_ext + vuelo`) and its thickness. |
+| `nervios` | Inner ribs per face (0 = none), spread along each flat inner face. They reach the core and hold it: the inner opening is larger than the core because of the fillet radii, and without ribs the bobbin wobbles. |
+| `nervio_ancho` | Width of each rib. |
+| `nucleo_ancho`, `nucleo_fondo` | Core size in X and Y. 0 = the largest that fits with sharp corners (if only one is given, the other is the largest that fits with it). If the core does not fit past the corners, error. |
+| `nervio_holgura` | Rib-core clearance per side (negative = interference). Rib height = (inside − core)/2 − clearance. |
+| `nervio_chaflan` | 45° lead-in chamfer above and below the rib tip (at most 0.8 × height). |
+| `res_angulo`, `res_circulo` | Mesh resolution (Python program only). |
 
-Por devanado (de abajo arriba):
-* `vueltas` (número real), `sentido` (D = dextrógiro, antihorario visto desde arriba al subir;
-  I = levógiro).
-* `cara_inicio` (`+X`, `+Y`, `-X`, `-Y`): cara por la que entra el cable. El devanado empieza
-  en el **extremo** de esa cara, justo donde acaba la esquina: el cable llega recto, tangente a
-  la cara, y no hay que doblarlo para meterlo en la ranura.
-* `cara_fin` (`auto`, `+X`, `+Y`, `-X`, `-Y`): cara por la que sale. El devanado termina en el
-  extremo de esa cara (justo antes de la esquina) y el cable sale recto por la tangente. De
-  todos los finales posibles en esa cara se toma el que deja el número de vueltas más próximo
-  al pedido; con `auto` se prueban las cuatro caras. El resumen da las vueltas reales y la cara
-  de salida. Ejemplo: 10 vueltas entrando por `-Y` con `auto` dan 9,98 vueltas que salen por el
-  final de la cara anterior (la misma esquina por la que entró, una altura más arriba); con
-  10,5 vueltas sale por el lado opuesto.
-* Opcionales: `diam_cable`, `paso` (dato salvo con `cota_calculada = paso`; vacío = 2·r +
-  máx(`land_min`, 1)), `sep_siguiente`, `bridas_inicio`, `bridas_fin`.
-
----
-
-## 2. Macro de CATIA V5 (`catia/Carrete.catvbs`)
-
-1. *Herramientas > Macro > Macros…* > *Bibliotecas de macros…*: tipo *Directorios*, añade la
-   carpeta `catia` (o la carpeta donde guardes una macro exportada desde el programa Python).
-2. Selecciona `Carrete.catvbs` > *Editar* y cambia los valores de `Sub Parametros()` (mismos
-   nombres que arriba, en mayúsculas; `PESTANA_ESP` es el espesor de las pestañas y `SEP_DEV`
-   la separación entre devanados). Lo más cómodo es generarla con el botón **CATIA / Fusion…**
-   del programa Python y pegarla, o guardar directamente la macro completa. Un `Dev` por
-   devanado y `NDEV` = nº de devanados:
-   `Dev indice, vueltas, sentido, cara de entrada, cara de salida, diam. cable, paso, sep. al siguiente, bridas inicio, bridas fin`,
-   por ejemplo `Dev 0, 11, "D", "-Y", "auto", 0, 0, -1, True, True`.
-3. *Ejecutar*. Crea una pieza nueva; al terminar muestra un resumen (altura y márgenes, vueltas
-   reales, caras de entrada y salida, paso, pared entre ranuras, nervios, avisos). Opcional:
-   `EXPORTAR_STL = "C:\ruta\carrete.stl"`.
-
-El archivo está guardado en ANSI (Windows-1252), que es lo que espera el editor de macros de
-CATIA; si lo editas fuera, mantén esa codificación (las macros exportadas desde Python ya la
-llevan).
-
-Árbol que genera:
-* `PartBody`: `Pared` (Pad), `Add.n` de cada devanado, `Pestana1…n` (Pads), `Nervio1…n` (Pads
-  simétricos de un perfil vertical con los chaflanes) y `Brida1…n` (Pockets simétricos que
-  atraviesan banda y pared).
-* `DevanadoN` (Body): `BandaN` (Pad del prisma anular), `RanuraN` (Slot circular con dirección
-  de arrastre Z) y `CunaInf/Sup` (Slots rectangulares que dan los extremos helicoidales).
-* `Construccion` (set geométrico, oculto): eje Z, ejes de las esquinas, la guía de cada
-  devanado (rectas + arcos de hélice unidos con Join, con los tramos rectos de entrada y salida)
-  y los perfiles.
-
-Cambios respecto al método manual: la guía no sale de intersecar una hélice cilíndrica con la
-cara de la pared, sino que se construye directamente (rectas en las caras y hélices exactas en
-las esquinas), con pendiente constante y paso exacto por vuelta, sin ajustar nada a ojo; y el
-relleno entre vueltas no necesita *Thick Surface*: la banda es un prisma macizo al que se le quita
-la ranura.
+Per winding (bottom to top):
+* `vueltas` (turns, a real number), `sentido` (hand: D = right-handed, counter-clockwise seen
+  from above while rising; I = left-handed).
+* `cara_inicio` (`+X`, `+Y`, `-X`, `-Y`): face where the wire enters. The winding starts at
+  the **end** of that face, right where the corner finishes: the wire comes in straight, tangent
+  to the face, and does not have to be bent to get into the groove.
+* `cara_fin` (`auto`, `+X`, `+Y`, `-X`, `-Y`): face where it leaves. The winding ends at the end
+  of that face (just before the corner) and the wire leaves straight along the tangent. Of all
+  possible ends on that face, the one closest to the requested number of turns is taken; with
+  `auto` the four faces are tried. The summary gives the actual turns and the exit face.
+  Example: 10 turns entering at `-Y` with `auto` give 9.98 turns leaving at the end of the
+  previous face (the same corner where it entered, one pitch higher); with 10.5 turns it leaves
+  on the opposite side.
+* Optional: `diam_cable`, `paso` (pitch; an input except with `cota_calculada = paso`; empty =
+  2·r + max(`land_min`, 1)), `sep_siguiente` (gap to the next winding), `bridas_inicio`,
+  `bridas_fin` (tie slots at the start / end).
 
 ---
 
-## 3. Script de Autodesk Fusion (`fusion/Carrete/`)
+## 2. CATIA V5 macro (`catia/Carrete.catvbs`)
 
-1. *Utilidades > Complementos > Scripts y complementos* > **+** > *Script desde mi equipo* >
-   selecciona la carpeta `fusion/Carrete` (o la carpeta de un script exportado desde Python).
-2. Edita `PARAMETROS` al principio de `Carrete.py` (mismos nombres que el `.json`; se puede
-   generar con **CATIA / Fusion…**), o pon en `ARCHIVO_JSON` la ruta de un `.json` guardado con
-   el programa Python.
-3. *Ejecutar*. Crea un diseño nuevo (no guarda nada) con historial: extrusión de la pared;
-   por devanado extrusión de la banda, barrido de corte de la ranura, 4 barridos de corte de
-   las cuñas (con raíl para que el perfil no gire) y *Combinar*; extrusión y *Combinar* de cada
-   pestaña; extrusión simétrica (unión) de cada nervio; extrusiones de corte simétricas de las
-   ranuras de brida.
+1. *Tools > Macro > Macros…* > *Macro libraries…*: type *Directories*, add the `catia` folder
+   (or the folder where you saved a macro exported from the Python program).
+2. Select `Carrete.catvbs` > *Edit* and change the values in `Sub Parametros()` (same names as
+   above, in capitals; `PESTANA_ESP` is the flange thickness and `SEP_DEV` the gap between
+   windings). The easiest way is to generate it with the **CATIA / Fusion…** button of the
+   Python program and paste it, or to save the complete macro directly. One `Dev` per winding
+   and `NDEV` = number of windings:
+   `Dev index, turns, hand, entry face, exit face, wire diam., pitch, gap to next, ties at start, ties at end`,
+   for example `Dev 0, 11, "D", "-Y", "auto", 0, 0, -1, True, True`.
+3. *Run*. It creates a new part; when finished it shows a summary (height and margins, actual
+   turns, entry and exit faces, pitch, wall between grooves, ribs, warnings). Optional:
+   `EXPORTAR_STL = "C:\path\bobbin.stl"`.
 
-Fusion exige trayectorias de barrido tangente-continuas, por eso cada barrido usa una única
-curva NURBS cúbica C1 que representa la guía (rectas exactas y hélices con error < 0,001 mm).
-Los barridos largos son lentos en Fusion: un carrete con muchas vueltas puede tardar minutos
-(1 a 2 minutos para dos devanados de 6 y 2,5 vueltas).
+The file is saved in ANSI (Windows-1252), which is what the CATIA macro editor expects; if you
+edit it elsewhere, keep that encoding (macros exported from Python already use it).
+
+Tree it builds:
+* `PartBody`: `Pared` (wall, Pad), `Add.n` of each winding, `Pestana1…n` (flanges, Pads),
+  `Nervio1…n` (ribs, symmetric Pads of a vertical profile with the chamfers) and `Brida1…n`
+  (tie slots, symmetric Pockets through band and wall).
+* `DevanadoN` (winding, Body): `BandaN` (band, Pad of the annular prism), `RanuraN` (groove,
+  circular Slot with pulling direction Z) and `CunaInf/Sup` (rectangular Slots that give the
+  helical ends).
+* `Construccion` (geometrical set, hidden): Z axis, corner axes, the guide of each winding
+  (lines + helix arcs joined with Join, with the straight entry and exit segments) and the
+  profiles.
+
+Differences from the manual method: the guide is not obtained by intersecting a cylindrical
+helix with the wall face but built directly (lines on the faces and exact helices at the
+corners), with a constant slope and an exact pitch per turn, without adjusting anything by eye;
+and the filling between turns does not need *Thick Surface*: the band is a solid prism from
+which the groove is removed.
 
 ---
 
-## 4. Geometría (común a las tres versiones)
+## 3. Autodesk Fusion script (`fusion/Carrete/`)
 
-* Eje del núcleo = Z (z = 0 abajo), X = ancho, Y = fondo. La cara exterior de la pared es un
-  rectángulo redondeado; `s` es la longitud de arco sobre ella (antihoraria, s = 0 en +X).
-* **Guía** = eje del cable, a `fondo_c + radio de ranura` de la pared. Su pendiente es
-  constante a lo largo de ella misma: rectas en las caras planas y arcos de hélice en las
-  esquinas, tangente-continua, y cada vuelta sube exactamente un paso. La longitud de cable por
-  vuelta es √(L² + p²), con L el perímetro de la guía.
-* **Inicio y fin**: la guía empieza en el extremo de la cara de entrada (en el sentido de
-  avance, donde termina la esquina) y acaba en el extremo de la cara de salida (donde empieza
-  la esquina). Antes y después sigue recta por la tangente: es el tramo por el que entra y sale
-  el cable.
-* **Banda** de cada devanado: prisma anular desde la pared hasta la cara exterior de la C, menos
-  la ranura (círculo de radio d/2 + holgura barrido manteniéndose vertical) y, con extremos
-  helicoidales, menos dos cuñas de media vuelta abajo y dos arriba.
-* **Cadena de alturas**: un devanado de N vueltas ocupa (N + 1)·p, y
-  altura = pestaña inf. + margen inf. + Σ(N+1)·p + Σ separaciones + margen sup. + pestaña sup.
-  Con el paso calculado, el hueco entre ranuras es el mismo en todos los devanados:
-  (altura − pestañas − márgenes − separaciones − Σ(N+1)·2·r) / Σ(N+1).
-* **Ranuras de brida** (como en los carretes originales): en la cara plana junto al punto por
-  donde el cable entra en la ranura (o sale), a `brida_dist` del extremo de la cara, dos ranuras
-  horizontales pasantes, una por encima y otra por debajo del cable. Su borde interior queda a
-  0,4·d del eje del cable, de modo que la brida entra por una, abraza el cable y vuelve por la
-  otra pasando por el interior del carrete, entre la pared y el núcleo; si el paso es justo se
-  acercan al cable para dejar al menos 0,3 mm hasta la ranura de la vuelta contigua. Si una de
-  las dos se saldría del carrete (o chocaría con una pestaña) se omite y queda una sola: la
-  brida rodea entonces el extremo del carrete. Son simétricas respecto al plano medio de la
-  pared y salen Fm + 1 mm por cada cara (Fm = espesor de la banda más gruesa), así que también
-  cortan lo que haya delante por dentro (un nervio).
-* **Pestañas**: prismas anulares de espesor `pestana_espesor` cuyo contorno exterior es el de
-  la pared desplazado `pestana_vuelo`.
-* **Nervios**: prismas verticales de ancho `nervio_ancho` en las caras planas interiores, de
-  arriba abajo, que sobresalen (interior − núcleo)/2 − `nervio_holgura` y se meten media pared
-  dentro de la pared para quedar unidos a ella; la punta lleva un chaflán de 45° arriba y abajo
-  para que el núcleo entre bien. Con n nervios por cara, sus centros están en
-  (k + ½)/n del tramo recto de la cara interior. Si el núcleo ya toca la pared en una dirección
-  (hueco < 0,05 mm), esas caras no llevan nervios.
+1. *Utilities > Add-Ins > Scripts and Add-Ins* > **+** > *Script from my computer* > select
+   the `fusion/Carrete` folder (or the folder of a script exported from Python).
+2. Edit `PARAMETROS` at the beginning of `Carrete.py` (same names as the `.json`; it can be
+   generated with **CATIA / Fusion…**), or set `ARCHIVO_JSON` to the path of a `.json` saved
+   with the Python program.
+3. *Run*. It creates a new design (nothing is saved) with history: extrusion of the wall; per
+   winding, extrusion of the band, cutting sweep of the groove, 4 cutting sweeps of the wedges
+   (with a rail so that the profile does not twist) and *Combine*; extrusion and *Combine* of
+   each flange; symmetric extrusion (join) of each rib; symmetric cutting extrusions of the tie
+   slots.
 
-## 5. Limitaciones y cosas a decidir
-* La brida pasa por dentro, entre la pared y el núcleo: si ese hueco es menor que el espesor de
-  la brida, o si un nervio cae delante de una ranura de brida, el programa avisa (las ranuras
-  cortan el nervio, pero la brida no pasa).
-* Si la cara de entrada o de salida es más corta que `brida_dist` + largo de la ranura, la
-  ranura invade la esquina (el programa avisa).
-* Si las ranuras de dos devanados caen juntas, se funden en un hueco mayor (el programa avisa).
-* El script de Fusion y la macro de CATIA no avisan de todo lo que avisa el programa Python
-  (por ejemplo, solapes entre ranuras); conviene revisar primero en la interfaz.
+Fusion requires tangent-continuous sweep paths, so each sweep uses a single C1 cubic NURBS curve
+that represents the guide (exact lines and helices with error < 0.001 mm). Long sweeps are slow
+in Fusion: a bobbin with many turns can take minutes (1 to 2 minutes for two windings of 6 and
+2.5 turns).
 
-## 6. Pruebas (`pruebas/`)
-Comprueban que las tres versiones dan lo mismo (detalles en `docs/claude/validacion.md`):
+---
 
-* `python pruebas/test_plantillas.py`: los parámetros por defecto de la macro y del script
-  coinciden con los del programa.
-* `python pruebas/test_logica.py`: los cálculos (pasos, márgenes, ranuras de brida, pestañas,
-  nervios) de Fusion y de CATIA dan exactamente lo mismo que Python en cientos de casos
-  aleatorios. La parte de CATIA usa `cscript` y no necesita CATIA abierto.
-* `python pruebas/test_robustez.py`: cientos de carretes aleatorios dan STL estancos y limpios.
-* `python pruebas/test_gui.py`: prueba rápida de la interfaz (incluido el cambio de idioma).
-* `python pruebas/validar_cad.py catia|fusion parametros.json`: construye la pieza en CATIA o en
-  Fusion (pieza nueva, sin guardar) y mide la diferencia con la de Python.
-* `python pruebas/cad.py catia|fusion parametros.json`: solo la construye.
+## 4. Geometry (common to the three versions)
+
+* Core axis = Z (z = 0 at the bottom), X = width, Y = depth. The outer face of the wall is a
+  rounded rectangle; `s` is the arc length along it (counter-clockwise, s = 0 at +X).
+* **Guide** = wire axis, at `fondo_c + groove radius` from the wall. Its slope is constant
+  along itself: lines on the flat faces and helix arcs at the corners, tangent-continuous, and
+  each turn rises exactly one pitch. The wire length per turn is √(L² + p²), with L the
+  perimeter of the guide.
+* **Start and end**: the guide starts at the end of the entry face (in the direction of travel,
+  where the corner ends) and finishes at the end of the exit face (where the corner begins).
+  Before and after, it continues straight along the tangent: that is where the wire comes in
+  and goes out.
+* **Band** of each winding: annular prism from the wall to the outer face of the C, minus the
+  groove (circle of radius d/2 + clearance swept while kept vertical) and, with helical ends,
+  minus two half-turn wedges at the bottom and two at the top.
+* **Height chain**: a winding of N turns takes (N + 1)·p, and
+  height = bottom flange + bottom margin + Σ(N+1)·p + Σ gaps + top margin + top flange.
+  With the computed pitch, the gap between grooves is the same in every winding:
+  (height − flanges − margins − gaps − Σ(N+1)·2·r) / Σ(N+1).
+* **Tie slots** (as in the original bobbins): on the flat face next to the point where the
+  wire enters the groove (or leaves it), at `brida_dist` from the end of the face, two
+  horizontal through slots, one above and one below the wire. Their inner edge is 0.4·d from
+  the wire axis, so the tie goes in through one, wraps the wire and comes back through the
+  other passing inside the bobbin, between the wall and the core; if the pitch is tight they
+  move closer to the wire to leave at least 0.3 mm to the groove of the adjacent turn. If one of
+  the two would fall outside the bobbin (or hit a flange) it is left out and only one remains:
+  the tie then goes around the end of the bobbin. They are symmetric about the mid-plane of the
+  wall and stick out Fm + 1 mm on each side (Fm = thickness of the thickest band), so they also
+  cut whatever is in front of them on the inside (a rib).
+* **Flanges**: annular prisms of thickness `pestana_espesor` whose outer contour is the wall
+  contour offset by `pestana_vuelo`.
+* **Ribs**: vertical prisms of width `nervio_ancho` on the flat inner faces, top to bottom,
+  sticking out (inside − core)/2 − `nervio_holgura` and going half a wall into the wall so that
+  they are joined to it; the tip has a 45° chamfer at the top and bottom so that the core slides
+  in easily. With n ribs per face, their centres are at (k + ½)/n of the straight part of the
+  inner face. If the core already touches the wall in one direction (gap < 0.05 mm), those faces
+  get no ribs.
+
+## 5. Limitations and open points
+* The tie passes inside, between the wall and the core: if that gap is smaller than the tie
+  thickness, or if a rib falls in front of a tie slot, the program warns (the slots cut the rib,
+  but the tie does not get through).
+* If the entry or exit face is shorter than `brida_dist` + slot length, the slot runs into the
+  corner (the program warns).
+* If the slots of two windings fall together, they merge into a larger opening (the program
+  warns).
+* The Fusion script and the CATIA macro do not warn about everything the Python program does
+  (for example, overlapping slots); it is best to check in the interface first.
+
+## 6. Tests (`pruebas/`)
+They check that the three versions give the same result (details, in Spanish, in
+`docs/claude/validacion.md`):
+
+* `python pruebas/test_plantillas.py`: the default parameters of the macro and the script match
+  those of the program.
+* `python pruebas/test_logica.py`: the calculations (pitches, margins, tie slots, flanges, ribs)
+  of Fusion and CATIA give exactly the same as Python in hundreds of random cases. The CATIA
+  part uses `cscript` and does not need CATIA to be open.
+* `python pruebas/test_robustez.py`: hundreds of random bobbins give watertight, clean STLs.
+* `python pruebas/test_gui.py`: quick test of the interface (including the language switch).
+* `python pruebas/validar_cad.py catia|fusion parameters.json`: builds the part in CATIA or in
+  Fusion (new part, not saved) and measures the difference from the Python one.
+* `python pruebas/cad.py catia|fusion parameters.json`: only builds it.
+
+## License
+[MIT](LICENSE) © 2026 Luis Ruiz Chamorro

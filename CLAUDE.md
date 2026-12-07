@@ -3,7 +3,7 @@
 Generador paramétrico de carretes impresos en 3D para bobinar transformadores e inductores:
 una pared con forma de rectángulo redondeado alrededor del núcleo, con una ranura helicoidal
 en C que sujeta el cable. Además lleva pestañas, ranuras para bridas y nervios interiores.
-El README.md es el manual para el usuario.
+El manual para el usuario es README.md (inglés, el que muestra GitHub) y README.es.md (español).
 
 Hay **tres implementaciones que deben dar la misma geometría**:
 
@@ -50,7 +50,7 @@ pywin32 (CATIA).
 - Nunca abrir para escribir un archivo dentro de la misma expresión que lo lee.
 - Textos para el usuario del programa Python (GUI, mensajes de `calcular`/`resumen`, CLI): en
   español dentro de `t("...", **kw)` (`carrete/idioma.py`) y su traducción en `idioma.EN`.
-  README.md (español) y README.en.md (inglés) se mantienen a la par. La macro de CATIA y el
+  README.md (inglés) y README.es.md (español) se mantienen a la par. La macro de CATIA y el
   script de Fusion siguen solo en español.
 
 ## Más detalle
