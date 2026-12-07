@@ -1,0 +1,968 @@
+' ===========================================================================================
+'  Carrete.catvbs  -  Generador de carretes con ranura helicoidal en C para CATIA V5
+'
+'  Uso: Herramientas > Macro > Macros... > (Biblioteca: carpeta de este archivo) > Ejecutar
+'       Edita los valores de la Sub Parametros() y vuelve a ejecutar. Crea una pieza nueva.
+'
+'  Misma geometría que el programa Python (carrete/):
+'   - Eje del núcleo = Z, carrete de z = 0 a z = ALTURA. X = ancho, Y = fondo.
+'   - Caras: "+X", "+Y", "-X", "-Y". Cada devanado empieza en el extremo de la cara por la que
+'     entra el cable (justo donde acaba la esquina) y termina en el extremo de la cara de salida;
+'     fuera de ese tramo la guía sigue recta por la tangente (el cable entra y sale recto).
+'   - La guía es el eje del cable (a FONDO_C + radio de ranura de la pared) con pendiente
+'     constante a lo largo de ella misma: rectas en las caras planas y arcos de hélice en las
+'     esquinas, tangente-continua. Cada vuelta sube exactamente un paso.
+'   - Cada devanado se construye en su propio Body:
+'       Pad (prisma anular)  - Slot ranura circular  - 4 Slots "cuña" (extremos helicoidales)
+'     y se suma al PartBody (Add). Las pestañas y los nervios interiores son Pads y las ranuras
+'     de brida Pockets en el PartBody.
+'   - COTA_CALCULADA dice qué cota de la altura se deduce de las demás (paso, altura total,
+'     margen superior o los dos márgenes).
+'   - Los parámetros se pueden generar desde el programa Python (botón "CATIA / Fusion…" o
+'     python -m carrete parametros.json --catia macro.catvbs).
+' ===========================================================================================
+Option Explicit
+
+Dim Pi, CARAS
+Pi = 4 * Atn(1)
+CARAS = Array("+X", "+Y", "-X", "-Y")
+
+' ---------------------------------- PARÁMETROS --------------------------------------------
+Dim ANCHO_INT, FONDO_INT, PARED, RADIO_EXT, ALTURA
+Dim DIAM_CABLE, HOLGURA, FONDO_C, ANGULO_C, LAND_MIN
+Dim COTA_CALCULADA, EXTREMOS, MARGEN_INF, MARGEN_SUP, SEP_DEV
+Dim BRIDA_ANCHO, BRIDA_ESPESOR, BRIDA_HOLGURA, BRIDA_DIST
+Dim PESTANA_INF, PESTANA_SUP, PESTANA_ENTRE, PESTANA_VUELO, PESTANA_ESP
+Dim NERVIOS, NERVIO_ANCHO, NUCLEO_ANCHO, NUCLEO_FONDO, NERVIO_HOLGURA, NERVIO_CHAFLAN
+Dim EXPORTAR_STL, NOMBRE_PIEZA
+Dim NDEV
+Dim DV_N(), DV_SENT(), DV_CI(), DV_CF(), DV_D(), DV_PASO(), DV_SEP(), DV_BRI(), DV_BRF()
+
+Sub Parametros()
+    ' --- Núcleo / pared (mm)
+    ANCHO_INT = 79.2        ' dimensión interior libre en X
+    FONDO_INT = 46.5        ' dimensión interior libre en Y
+    PARED = 1.0             ' grosor de pared
+    RADIO_EXT = 4.0         ' radio de acuerdo de la cara exterior de la pared
+    ALTURA = 90.0           ' altura total
+    ' --- Cable / perfil C
+    DIAM_CABLE = 4.6
+    HOLGURA = 0.2           ' holgura radial cable-ranura
+    FONDO_C = 0.5           ' material entre el fondo de la ranura y la pared
+    ANGULO_C = 180.0        ' ángulo que abraza la C (180 = semicírculo, >180 = clip)
+    LAND_MIN = 0.6          ' pared mínima entre ranuras contiguas
+    ' --- Disposición
+    COTA_CALCULADA = "paso" ' "paso" (rellena la altura), "altura", "margen_sup" o "margenes" (centrado)
+    EXTREMOS = "helicoidal" ' "helicoidal" o "plano"
+    MARGEN_INF = 7.0        ' desde el extremo (o desde la pestaña, si la hay)
+    MARGEN_SUP = 7.0
+    SEP_DEV = 8.0           ' separación entre devanados
+    ' --- Bridas: ranuras horizontales por encima y por debajo del cable, junto a su entrada/salida
+    BRIDA_ANCHO = 4.6       ' ancho de la brida (largo horizontal de la ranura)
+    BRIDA_ESPESOR = 1.1     ' espesor de la brida (alto de la ranura)
+    BRIDA_HOLGURA = 0.2     ' holgura por lado
+    BRIDA_DIST = 1.0        ' distancia desde el extremo de la cara (entrada del cable) a la ranura
+    ' --- Pestañas horizontales (desplazamiento del rectángulo exterior de la pared)
+    PESTANA_INF = False
+    PESTANA_SUP = False
+    PESTANA_ENTRE = False   ' una pestaña centrada en cada hueco entre devanados
+    PESTANA_VUELO = 4.0     ' cuánto sobresale de la cara exterior de la pared
+    PESTANA_ESP = 1.0       ' espesor
+    ' --- Nervios interiores: tocan el núcleo y fijan el carrete
+    NERVIOS = 0             ' nervios por cara (0 = ninguno), repartidos a lo largo de la cara
+    NERVIO_ANCHO = 2.0
+    NUCLEO_ANCHO = 0.0      ' núcleo en X (0 = el mayor que cabe con esquinas vivas)
+    NUCLEO_FONDO = 0.0      ' núcleo en Y (0 = el mayor que cabe)
+    NERVIO_HOLGURA = 0.1    ' holgura nervio-núcleo (negativa = apriete)
+    NERVIO_CHAFLAN = 0.5    ' chaflán de entrada a 45° arriba y abajo
+    ' --- Salida
+    NOMBRE_PIEZA = "Carrete"
+    EXPORTAR_STL = ""       ' ruta completa para exportar STL al terminar, "" = no exportar
+
+    ' --- Devanados (de abajo arriba)
+    '      Dev indice, vueltas, sentido ("D" dextro / "I" levo),
+    '          cara de entrada ("+X", "+Y", "-X", "-Y"),
+    '          cara de salida ("auto" = la que deja las vueltas más próximas a las pedidas),
+    '          diam. cable (0 = global), paso (0 = automático; no se usa si COTA_CALCULADA = "paso"),
+    '          sep. al siguiente (-1 = global), bridas inicio, bridas fin
+    '      Para más devanados sube NDEV y añade una línea Dev por devanado, p. ej.:
+    '      Dev 1, 3, "I", "+Y", "auto", 0, 0, -1, True, True
+    NDEV = 1
+    ReDim DV_N(NDEV - 1), DV_SENT(NDEV - 1), DV_CI(NDEV - 1), DV_CF(NDEV - 1), DV_D(NDEV - 1)
+    ReDim DV_PASO(NDEV - 1), DV_SEP(NDEV - 1), DV_BRI(NDEV - 1), DV_BRF(NDEV - 1)
+    Dev 0, 11, "D", "-Y", "auto", 0, 0, -1, True, True
+End Sub
+
+Sub Dev(i, n, sent, ci, cf, d, paso, sep, bri, brf)
+    DV_N(i) = n: DV_SENT(i) = sent: DV_CI(i) = ci: DV_CF(i) = cf: DV_D(i) = d
+    DV_PASO(i) = paso: DV_SEP(i) = sep: DV_BRI(i) = bri: DV_BRF(i) = brf
+End Sub
+
+' ---------------------------------- UTILIDADES ---------------------------------------------
+Function FMod(a, m)
+    FMod = a - m * Int(a / m)
+End Function
+
+Function MaxD(a, b)
+    If a > b Then MaxD = a Else MaxD = b
+End Function
+
+Function MinD(a, b)
+    If a < b Then MinD = a Else MinD = b
+End Function
+
+Function Fmt(x)
+    Fmt = FormatNumber(x, 3, -1, 0, 0)
+End Function
+
+Sub Mensaje(t)
+    Dim hecho
+    hecho = False
+    On Error Resume Next
+    WScript.Echo t
+    If Err.Number = 0 Then hecho = True
+    Err.Clear
+    On Error GoTo 0
+    If Not hecho Then MsgBox t, 0, "Carrete"
+End Sub
+
+Sub Aviso(t)
+    If InStr(AVISOS, t) = 0 Then AVISOS = AVISOS & t & vbCrLf
+End Sub
+
+' ---------------------------------- CONTORNO -----------------------------------------------
+' Rectángulo redondeado de semiejes CA, CB, radio CR, recorrido antihorario, s = 0 en (CA, 0)
+Dim CA, CB, CR, CL, NPK, NESQ
+Dim PK_T(8), PK_S0(8), PK_LEN(8), PK_X(8), PK_Y(8), PK_TX(8), PK_TY(8), PK_NX(8), PK_NY(8), PK_PHI(8), PK_E(8)
+Dim ESQ_X(3), ESQ_Y(3)
+
+Sub AddPieza(tipo, ln, x, y, tx, ty, nx, ny, phi)
+    If tipo = "L" And ln <= 0.000000001 Then Exit Sub
+    PK_T(NPK) = tipo: PK_LEN(NPK) = ln: PK_S0(NPK) = CL
+    PK_X(NPK) = x: PK_Y(NPK) = y: PK_TX(NPK) = tx: PK_TY(NPK) = ty
+    PK_NX(NPK) = nx: PK_NY(NPK) = ny: PK_PHI(NPK) = phi
+    If tipo = "A" Then
+        PK_E(NPK) = NESQ: ESQ_X(NESQ) = x: ESQ_Y(NESQ) = y
+        NESQ = NESQ + 1
+    End If
+    CL = CL + ln
+    NPK = NPK + 1
+End Sub
+
+Sub InitContorno(a, b, r)
+    Dim ax, by, q
+    CA = a: CB = b: CR = r: CL = 0: NPK = 0: NESQ = 0
+    ax = a - r: by = b - r: q = 0.5 * Pi * r
+    AddPieza "L", by, a, 0, 0, 1, 1, 0, 0
+    AddPieza "A", q, ax, by, 0, 0, 0, 0, 0
+    AddPieza "L", 2 * ax, ax, b, -1, 0, 0, 1, 0
+    AddPieza "A", q, -ax, by, 0, 0, 0, 0, 0.5 * Pi
+    AddPieza "L", 2 * by, -a, by, 0, -1, -1, 0, 0
+    AddPieza "A", q, -ax, -by, 0, 0, 0, 0, Pi
+    AddPieza "L", 2 * ax, -ax, -b, 1, 0, 0, -1, 0
+    AddPieza "A", q, ax, -by, 0, 0, 0, 0, 1.5 * Pi
+    AddPieza "L", by, a, -by, 0, 1, 1, 0, 0
+End Sub
+
+Function IdxPieza(s)
+    Dim k, sm
+    sm = FMod(s, CL)
+    IdxPieza = NPK - 1
+    For k = 0 To NPK - 1
+        If sm < PK_S0(k) + PK_LEN(k) Then
+            IdxPieza = k
+            Exit Function
+        End If
+    Next
+End Function
+
+' punto, normal exterior y tangente del contorno en s
+Sub EvalC(s, px, py, nx, ny, tx, ty)
+    Dim k, ds, phi
+    k = IdxPieza(s)
+    ds = FMod(s, CL) - PK_S0(k)
+    If PK_T(k) = "L" Then
+        px = PK_X(k) + ds * PK_TX(k): py = PK_Y(k) + ds * PK_TY(k)
+        nx = PK_NX(k): ny = PK_NY(k): tx = PK_TX(k): ty = PK_TY(k)
+    Else
+        phi = PK_PHI(k) + ds / CR
+        nx = Cos(phi): ny = Sin(phi): tx = -ny: ty = nx
+        px = PK_X(k) + CR * nx: py = PK_Y(k) + CR * ny
+    End If
+End Sub
+
+Function IdxCara(c)
+    Dim k
+    IdxCara = -1
+    For k = 0 To 3
+        If c = CARAS(k) Then IdxCara = k
+    Next
+End Function
+
+' tramo recto de una cara en s (sentido antihorario); sa < 0 en la cara +X
+Sub TramoCara(c, sa, sb)
+    Dim ax, by, q
+    ax = CA - CR: by = CB - CR: q = 0.5 * Pi * CR
+    Select Case IdxCara(c)
+        Case 0
+            sa = -by: sb = sa + 2 * by
+        Case 1
+            sa = by + q: sb = sa + 2 * ax
+        Case 2
+            sa = by + 2 * q + 2 * ax: sb = sa + 2 * by
+        Case Else
+            sa = 3 * by + 3 * q + 2 * ax: sb = sa + 2 * ax
+    End Select
+End Sub
+
+' recorrido sN hasta el extremo (en el sentido de avance) de la cara de salida más próximo a
+' 'vueltas' vueltas (y al menos una vuelta). caraFin = "auto" prueba las cuatro caras.
+Sub FinDevanado(s0, dirn, vueltas, caraFin, sN, cf)
+    Dim k, fa, fb, base, kk, j, cand, hay
+    hay = False
+    For k = 0 To 3
+        If caraFin = "auto" Or caraFin = CARAS(k) Then
+            TramoCara CARAS(k), fa, fb
+            If dirn > 0 Then base = FMod(fb - s0, CL) Else base = FMod(s0 - fa, CL)
+            kk = Round((vueltas * CL - base) / CL)
+            j = -Int(-((CL * (1 - 0.000000001) - base) / CL))
+            If j > kk Then kk = j
+            cand = base + kk * CL
+            If Not hay Then
+                sN = cand: cf = CARAS(k): hay = True
+            ElseIf Abs(cand - vueltas * CL) < Abs(sN - vueltas * CL) - 0.000000001 Then
+                sN = cand: cf = CARAS(k)
+            End If
+        End If
+    Next
+End Sub
+
+' ---------------------------------- DISPOSICIÓN --------------------------------------------
+Dim W_D(), W_RG(), W_UC(), W_F(), W_P(), W_S0(), W_SN(), W_Z0(), W_Z1(), W_EI(), W_ES(), W_DIR(), W_N()
+Dim W_NP(), W_CI(), W_CF()
+Dim EPS_B, R_INT, W_VENT, H_VENT, ERRORES, AVISOS, E_INF, E_SUP
+Dim NPEST, P_ZA(), P_ZB(), NVENT, V_S(), V_Z()
+Dim N_NERV, NV_NX(), NV_NY(), NV_T(), NV_H(), NV_CH(), NUC_W, NUC_D
+
+' semilado máximo del núcleo en la otra dirección para un semilado m (esquinas vivas)
+Function OtroLado(m, am, bo)
+    Dim e
+    e = MaxD(0, m - (am - R_INT))
+    OtroLado = bo - R_INT + Sqr(MaxD(R_INT * R_INT - e * e, 0))
+End Function
+
+' núcleo para los nervios: el dado o, donde es 0, el mayor que cabe (esquinas vivas)
+Sub NucleoUsado(w, d, cabe)
+    Dim ha, hb, k, ex, ey
+    ha = ANCHO_INT / 2: hb = FONDO_INT / 2
+    w = NUCLEO_ANCHO: d = NUCLEO_FONDO: cabe = True
+    If w <= 0 And d <= 0 Then
+        k = R_INT * (1 - 1 / Sqr(2))
+        w = 2 * (ha - k): d = 2 * (hb - k)
+    ElseIf d <= 0 Then
+        If w / 2 <= ha + 0.000000001 Then
+            d = 2 * OtroLado(w / 2, ha, hb)
+        Else
+            d = 0: cabe = False
+        End If
+    ElseIf w <= 0 Then
+        If d / 2 <= hb + 0.000000001 Then
+            w = 2 * OtroLado(d / 2, hb, ha)
+        Else
+            w = 0: cabe = False
+        End If
+    Else
+        ex = MaxD(0, w / 2 - (ha - R_INT)): ey = MaxD(0, d / 2 - (hb - R_INT))
+        cabe = (w / 2 <= ha + 0.000000001) And (d / 2 <= hb + 0.000000001) And (ex * ex + ey * ey <= R_INT * R_INT + 0.000000001)
+    End If
+End Sub
+
+Function Calcular()
+    Dim i, h, disp, nsum, ocup, land, z, sepi, d, sa, sb, sN, cf, zm, off, tipo, sg, s, zc, zv, sgn, ok, j, nom
+    Dim cota, sepTot, pila, libre, cabe, eje, hueco, lf, hn, ch, k, fnx, fny, px, py, nx, ny, tx, ty, tv, nom_eje
+    ERRORES = "": AVISOS = ""
+    ReDim W_D(NDEV - 1), W_RG(NDEV - 1), W_UC(NDEV - 1), W_F(NDEV - 1), W_P(NDEV - 1), W_S0(NDEV - 1), W_SN(NDEV - 1)
+    ReDim W_Z0(NDEV - 1), W_Z1(NDEV - 1), W_EI(NDEV - 1), W_ES(NDEV - 1), W_DIR(NDEV - 1), W_N(NDEV - 1)
+    ReDim W_NP(NDEV - 1), W_CI(NDEV - 1), W_CF(NDEV - 1)
+    NPEST = 0: NVENT = 0
+    If RADIO_EXT <= 0 Or RADIO_EXT > MinD(ANCHO_INT / 2 + PARED, FONDO_INT / 2 + PARED) Then
+        ERRORES = ERRORES & "Radio de acuerdo fuera de rango." & vbCrLf
+        Calcular = False
+        Exit Function
+    End If
+    InitContorno ANCHO_INT / 2 + PARED, FONDO_INT / 2 + PARED, RADIO_EXT
+    R_INT = MaxD(RADIO_EXT - PARED, 0)
+    EPS_B = MinD(0.3, MinD(0.5 * PARED, 0.5 * RADIO_EXT))
+    If PESTANA_INF Or PESTANA_SUP Or PESTANA_ENTRE Then
+        If PESTANA_ESP <= 0 Or PESTANA_VUELO <= 0 Then ERRORES = ERRORES & "Las pestañas necesitan espesor y vuelo > 0." & vbCrLf
+    End If
+    cota = LCase(COTA_CALCULADA)
+    If cota <> "paso" And cota <> "altura" And cota <> "margen_sup" And cota <> "margenes" Then
+        ERRORES = ERRORES & "COTA_CALCULADA no válida (paso, altura, margen_sup o margenes)." & vbCrLf
+    End If
+    E_INF = 0: E_SUP = 0
+    If PESTANA_INF Then E_INF = PESTANA_ESP
+    If PESTANA_SUP Then E_SUP = PESTANA_ESP
+    h = Sin((ANGULO_C - 180) / 2 * Pi / 180)
+    For i = 0 To NDEV - 1
+        d = DV_D(i): If d <= 0 Then d = DIAM_CABLE
+        W_D(i) = d
+        W_RG(i) = d / 2 + HOLGURA
+        W_UC(i) = FONDO_C + W_RG(i)
+        W_F(i) = W_UC(i) + W_RG(i) * h
+        If UCase(Left(DV_SENT(i), 1)) = "D" Then W_DIR(i) = 1 Else W_DIR(i) = -1
+        If DV_N(i) < 1 Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": vueltas >= 1." & vbCrLf
+        If IdxCara(DV_CI(i)) < 0 Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": cara de entrada no válida." & vbCrLf
+        If DV_CF(i) <> "auto" And IdxCara(DV_CF(i)) < 0 Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": cara de salida no válida." & vbCrLf
+    Next
+    If ERRORES <> "" Then
+        Calcular = False
+        Exit Function
+    End If
+    ' inicio en el extremo de la cara de entrada, fin en el extremo de la de salida
+    For i = 0 To NDEV - 1
+        TramoCara DV_CI(i), sa, sb
+        If W_DIR(i) > 0 Then W_S0(i) = sa Else W_S0(i) = sb
+        FinDevanado W_S0(i), W_DIR(i), DV_N(i), DV_CF(i), sN, cf
+        W_SN(i) = sN: W_CF(i) = cf: W_CI(i) = DV_CI(i)
+        W_N(i) = sN / CL: W_NP(i) = DV_N(i)
+    Next
+    ' pasos y cadena de cotas en altura:
+    ' ALTURA = E_INF + MARGEN_INF + suma((n+1)*paso) + separaciones + MARGEN_SUP + E_SUP
+    sepTot = 0
+    For i = 0 To NDEV - 2
+        If DV_SEP(i) >= 0 Then sepTot = sepTot + DV_SEP(i) Else sepTot = sepTot + SEP_DEV
+    Next
+    If cota = "paso" Then
+        disp = ALTURA - E_INF - E_SUP - MARGEN_INF - MARGEN_SUP - sepTot
+        nsum = 0: ocup = 0
+        For i = 0 To NDEV - 1
+            nsum = nsum + W_N(i) + 1
+            ocup = ocup + (W_N(i) + 1) * 2 * W_RG(i)
+        Next
+        land = (disp - ocup) / nsum
+        If land < LAND_MIN Then
+            ERRORES = ERRORES & "No cabe: faltan " & Fmt((LAND_MIN - land) * nsum) & " mm de altura." & vbCrLf
+        End If
+        For i = 0 To NDEV - 1
+            W_P(i) = 2 * W_RG(i) + land
+        Next
+    Else
+        For i = 0 To NDEV - 1
+            W_P(i) = DV_PASO(i)
+            If W_P(i) <= 0 Then W_P(i) = 2 * W_RG(i) + MaxD(LAND_MIN, 1)
+            If W_P(i) - 2 * W_RG(i) < LAND_MIN - 0.000000001 Then
+                ERRORES = ERRORES & "Devanado " & (i + 1) & ": paso demasiado pequeño." & vbCrLf
+            End If
+        Next
+        pila = sepTot
+        For i = 0 To NDEV - 1
+            pila = pila + (W_N(i) + 1) * W_P(i)
+        Next
+        libre = ALTURA - E_INF - E_SUP - pila
+        If cota = "altura" Then
+            ALTURA = E_INF + MARGEN_INF + pila + MARGEN_SUP + E_SUP
+        ElseIf cota = "margen_sup" Then
+            MARGEN_SUP = libre - MARGEN_INF
+            If MARGEN_SUP < -0.000001 Then ERRORES = ERRORES & "Los devanados se salen del carrete por " & Fmt(-MARGEN_SUP) & " mm." & vbCrLf
+        Else
+            MARGEN_INF = libre / 2: MARGEN_SUP = libre / 2
+            If libre < -0.000001 Then ERRORES = ERRORES & "Los devanados no caben: faltan " & Fmt(-libre) & " mm de altura." & vbCrLf
+        End If
+    End If
+    z = E_INF + MARGEN_INF
+    For i = 0 To NDEV - 1
+        W_EI(i) = z
+        W_Z0(i) = z + W_P(i) / 2
+        W_Z1(i) = W_Z0(i) + W_N(i) * W_P(i)
+        W_ES(i) = W_Z1(i) + W_P(i) / 2
+        If DV_SEP(i) >= 0 Then sepi = DV_SEP(i) Else sepi = SEP_DEV
+        z = W_ES(i) + sepi
+    Next
+    For i = 0 To NDEV - 1
+        If W_F(i) <= 0 Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": la C queda sin material." & vbCrLf
+    Next
+
+    ' pestañas
+    ReDim P_ZA(NDEV + 1), P_ZB(NDEV + 1)
+    If PESTANA_INF Then
+        P_ZA(NPEST) = 0: P_ZB(NPEST) = PESTANA_ESP: NPEST = NPEST + 1
+    End If
+    If PESTANA_SUP Then
+        P_ZA(NPEST) = ALTURA - PESTANA_ESP: P_ZB(NPEST) = ALTURA: NPEST = NPEST + 1
+    End If
+    If PESTANA_ENTRE Then
+        For i = 0 To NDEV - 2
+            If W_EI(i + 1) - W_ES(i) < PESTANA_ESP + 0.4 Then
+                Aviso "No cabe la pestaña entre los devanados " & (i + 1) & " y " & (i + 2) & "."
+            Else
+                zm = 0.5 * (W_ES(i) + W_EI(i + 1))
+                P_ZA(NPEST) = zm - PESTANA_ESP / 2: P_ZB(NPEST) = zm + PESTANA_ESP / 2: NPEST = NPEST + 1
+            End If
+        Next
+    End If
+
+    ' ranuras de brida: horizontales (largo W_VENT tangente a la pared, alto H_VENT), una por
+    ' encima y otra por debajo del cable, en la cara plana junto a la entrada (o salida) del cable
+    W_VENT = BRIDA_ANCHO + 2 * BRIDA_HOLGURA
+    H_VENT = BRIDA_ESPESOR + 2 * BRIDA_HOLGURA
+    ReDim V_S(4 * NDEV), V_Z(4 * NDEV)
+    For i = 0 To NDEV - 1
+        If DV_BRI(i) Or DV_BRF(i) Then
+            off = MinD(0.4 * W_D(i), W_P(i) - W_RG(i) - H_VENT - 0.3)
+            If off < 0 Then
+                Aviso "Devanado " & (i + 1) & ": las ranuras de brida tocan la ranura de la vuelta contigua."
+                off = 0.01      ' no 0: el borde de la ranura caería justo en el eje del cable
+            End If
+            For Each tipo In Array("ini", "fin")
+                If (tipo = "ini" And DV_BRI(i)) Or (tipo = "fin" And DV_BRF(i)) Then
+                    If tipo = "ini" Then
+                        sg = BRIDA_DIST + W_VENT / 2: nom = "inicio"
+                    Else
+                        sg = W_SN(i) - BRIDA_DIST - W_VENT / 2: nom = "fin"
+                    End If
+                    s = W_S0(i) + W_DIR(i) * sg
+                    zc = ZGuia(i, sg)
+                    For Each sgn In Array(-1, 1)
+                        zv = zc + sgn * (off + H_VENT / 2)
+                        ok = True
+                        If zv - H_VENT / 2 < E_INF + 0.3 Or zv + H_VENT / 2 > ALTURA - E_SUP - 0.3 Then
+                            Aviso "Devanado " & (i + 1) & ": solo cabe una ranura de brida de " & nom & "."
+                            ok = False
+                        End If
+                        If ok Then
+                            For j = 0 To NPEST - 1
+                                If zv + H_VENT / 2 > P_ZA(j) - 0.3 And zv - H_VENT / 2 < P_ZB(j) + 0.3 Then ok = False
+                            Next
+                            If Not ok Then Aviso "Devanado " & (i + 1) & ": una ranura de brida de " & nom & " chocaría con una pestaña."
+                        End If
+                        If ok Then
+                            V_S(NVENT) = s: V_Z(NVENT) = zv: NVENT = NVENT + 1
+                        End If
+                    Next
+                End If
+            Next
+        End If
+    Next
+
+    ' nervios interiores: n por cara plana interior, repartidos, desde la pared hasta el núcleo
+    ' menos la holgura. NV_NX/NV_NY = normal exterior de la cara, NV_T = posición a lo largo de
+    ' la tangente (-ny, nx), NV_H = cuánto sobresale, NV_CH = chaflán
+    N_NERV = 0
+    ReDim NV_NX(4 * MaxD(NERVIOS, 1)), NV_NY(4 * MaxD(NERVIOS, 1)), NV_T(4 * MaxD(NERVIOS, 1))
+    ReDim NV_H(4 * MaxD(NERVIOS, 1)), NV_CH(4 * MaxD(NERVIOS, 1))
+    NucleoUsado NUC_W, NUC_D, cabe
+    If (NUCLEO_ANCHO > 0 Or NUCLEO_FONDO > 0) And Not cabe Then
+        ERRORES = ERRORES & "El núcleo " & Fmt(NUC_W) & " x " & Fmt(NUC_D) & " mm no cabe en el interior." & vbCrLf
+    End If
+    If NERVIOS < 0 Then
+        ERRORES = ERRORES & "El número de nervios por cara no puede ser negativo." & vbCrLf
+    ElseIf NERVIOS > 0 And NERVIO_ANCHO <= 0 Then
+        ERRORES = ERRORES & "El ancho de los nervios debe ser > 0." & vbCrLf
+    ElseIf NERVIOS > 0 And cabe Then
+        For eje = 0 To 1
+            If eje = 0 Then
+                hueco = ANCHO_INT / 2 - NUC_W / 2: lf = 2 * (FONDO_INT / 2 - R_INT): nom_eje = "X"
+            Else
+                hueco = FONDO_INT / 2 - NUC_D / 2: lf = 2 * (ANCHO_INT / 2 - R_INT): nom_eje = "Y"
+            End If
+            hn = hueco - NERVIO_HOLGURA
+            If NERVIOS * NERVIO_ANCHO > lf + 0.000000001 Then
+                ERRORES = ERRORES & "Los nervios no caben en las caras ±" & nom_eje & "." & vbCrLf
+            ElseIf hn < 0.05 Then
+                Aviso "El núcleo ya llena el interior en " & nom_eje & ": sin nervios en las caras ±" & nom_eje & "."
+            Else
+                ' chaflán como mucho 0,8*h: su plano no debe pasar por la arista de la pared
+                ch = MinD(NERVIO_CHAFLAN, MinD(0.8 * hn, 0.45 * ALTURA))
+                If ch < 0.01 Then ch = 0
+                For Each sgn In Array(1, -1)
+                    If eje = 0 Then
+                        fnx = sgn: fny = 0
+                    Else
+                        fnx = 0: fny = sgn
+                    End If
+                    For k = 0 To NERVIOS - 1
+                        NV_NX(N_NERV) = fnx: NV_NY(N_NERV) = fny
+                        NV_T(N_NERV) = lf * ((k + 0.5) / NERVIOS - 0.5)
+                        NV_H(N_NERV) = hn: NV_CH(N_NERV) = ch
+                        ' la brida pasa por dentro, entre la pared y el núcleo
+                        For j = 0 To NVENT - 1
+                            EvalC V_S(j), px, py, nx, ny, tx, ty
+                            If nx * fnx + ny * fny >= 0.999 Then
+                                If hueco < BRIDA_ESPESOR Then Aviso "La brida no pasa por dentro en las caras ±" & nom_eje & " (hueco pared-núcleo " & Fmt(hueco) & " mm)."
+                                tv = -px * fny + py * fnx
+                                If Abs(tv - NV_T(N_NERV)) < 0.5 * (W_VENT + NERVIO_ANCHO) Then Aviso "Un nervio tapa el paso de una brida (caras ±" & nom_eje & ")."
+                            End If
+                        Next
+                        N_NERV = N_NERV + 1
+                    Next
+                Next
+            End If
+        Next
+    End If
+    Calcular = (ERRORES = "")
+End Function
+
+' ---------------------------------- CATIA: OBJETOS GLOBALES --------------------------------
+Dim oDoc, oPart, HSF, SF, oBody, GSC, REFZ, EJES(3)
+
+Function Rf(obj)
+    Set Rf = oPart.CreateReferenceFromObject(obj)
+End Function
+
+Function PuntoXYZ(x, y, z)
+    Dim p
+    Set p = HSF.AddNewPointCoord(x, y, z)
+    GSC.AppendHybridShape p
+    Set PuntoXYZ = p
+End Function
+
+' ---- Sketcher
+Function Pt2D(f2d, x, y)
+    Set Pt2D = f2d.CreatePoint(x, y)
+End Function
+
+Sub Linea2D(f2d, pa, pb, x1, y1, x2, y2)
+    Dim l
+    Set l = f2d.CreateLine(x1, y1, x2, y2)
+    l.StartPoint = pa
+    l.EndPoint = pb
+End Sub
+
+Sub Arco2D(f2d, pa, pb, xc, yc, r, a0, a1)
+    Dim c
+    Set c = f2d.CreateCircle(xc, yc, r, a0, a1)
+    c.CenterPoint = f2d.CreatePoint(xc, yc)
+    c.StartPoint = pa
+    c.EndPoint = pb
+End Sub
+
+Sub Rect2D(f2d, x1, y1, x2, y2)
+    Dim a, b, c, d
+    Set a = Pt2D(f2d, x1, y1): Set b = Pt2D(f2d, x2, y1): Set c = Pt2D(f2d, x2, y2): Set d = Pt2D(f2d, x1, y2)
+    Linea2D f2d, a, b, x1, y1, x2, y1
+    Linea2D f2d, b, c, x2, y1, x2, y2
+    Linea2D f2d, c, d, x2, y2, x1, y2
+    Linea2D f2d, d, a, x1, y2, x1, y1
+End Sub
+
+' rectángulo redondeado centrado en el origen (semiejes a, b, radio r)
+Sub RectRed2D(f2d, a, b, r)
+    Dim ax, by, p1, p2, p3, p4, p5, p6, p7, p8
+    If r < 0.0001 Then
+        Rect2D f2d, -a, -b, a, b
+        Exit Sub
+    End If
+    ax = a - r: by = b - r
+    Set p1 = Pt2D(f2d, a, -by)
+    If by > 0.000001 Then Set p2 = Pt2D(f2d, a, by) Else Set p2 = p1
+    Set p3 = Pt2D(f2d, ax, b)
+    If ax > 0.000001 Then Set p4 = Pt2D(f2d, -ax, b) Else Set p4 = p3
+    Set p5 = Pt2D(f2d, -a, by)
+    If by > 0.000001 Then Set p6 = Pt2D(f2d, -a, -by) Else Set p6 = p5
+    Set p7 = Pt2D(f2d, -ax, -b)
+    If ax > 0.000001 Then Set p8 = Pt2D(f2d, ax, -b) Else Set p8 = p7
+    If by > 0.000001 Then Linea2D f2d, p1, p2, a, -by, a, by
+    Arco2D f2d, p2, p3, ax, by, r, 0, 0.5 * Pi
+    If ax > 0.000001 Then Linea2D f2d, p3, p4, ax, b, -ax, b
+    Arco2D f2d, p4, p5, -ax, by, r, 0.5 * Pi, Pi
+    If by > 0.000001 Then Linea2D f2d, p5, p6, -a, by, -a, -by
+    Arco2D f2d, p6, p7, -ax, -by, r, Pi, 1.5 * Pi
+    If ax > 0.000001 Then Linea2D f2d, p7, p8, -ax, -b, ax, -b
+    Arco2D f2d, p8, p1, ax, -by, r, 1.5 * Pi, 2 * Pi
+End Sub
+
+' Pad anular entre los contornos desplazados u_out y -EPS_B de la cara exterior, de z a z + alto
+Function PadAnular(body, z, alto, u_out, nombre)
+    Dim pl, sk, f2d, pad
+    If Abs(z) < 0.000001 Then
+        Set sk = body.Sketches.Add(oPart.OriginElements.PlaneXY)
+    Else
+        Set pl = HSF.AddNewPlaneOffset(Rf(oPart.OriginElements.PlaneXY), z, False)
+        GSC.AppendHybridShape pl
+        oPart.UpdateObject pl
+        Set sk = body.Sketches.Add(Rf(pl))      ' ejes por defecto: X, Y (centrado en el eje Z)
+    End If
+    Set f2d = sk.OpenEdition()
+    RectRed2D f2d, CA + u_out, CB + u_out, CR + u_out
+    RectRed2D f2d, CA - EPS_B, CB - EPS_B, CR - EPS_B
+    sk.CloseEdition
+    oPart.InWorkObject = body
+    Set pad = SF.AddNewPad(sk, alto)
+    pad.Name = nombre
+    Set PadAnular = pad
+End Function
+
+' ---- Perfiles como curvas 3D (GSD). No se usan sketches para los perfiles verticales
+' porque la posición de los ejes de un sketch sobre un plano arbitrario no se puede fijar
+' de forma fiable por macro (SetAbsoluteAxisData no se respeta en sketches deslizantes).
+Function Linea3D(pa, pb)
+    Dim l
+    Set l = HSF.AddNewLinePtPt(Rf(pa), Rf(pb))
+    GSC.AppendHybridShape l
+    Set Linea3D = l
+End Function
+
+' circunferencia de radio r con centro (x, y, z) en el plano vertical de normal T = (tx, ty, 0)
+Function PerfilCirculo(x, y, z, tx, ty, r)
+    Dim pl, c
+    Set pl = HSF.AddNewPlaneEquation(tx, ty, 0, tx * x + ty * y)
+    GSC.AppendHybridShape pl
+    Set c = HSF.AddNewCircleCtrRad(Rf(PuntoXYZ(x, y, z)), Rf(pl), False, r)
+    GSC.AppendHybridShape c
+    oPart.UpdateObject c
+    Set PerfilCirculo = c
+End Function
+
+' polígono cerrado en el plano vertical que pasa por (x, y, z), con ejes H = (hx, hy, 0) y V = Z:
+' vértices (hs(k), vs(k)) en coordenadas locales
+Function PerfilPoli(x, y, z, hx, hy, hs, vs)
+    Dim q(), k, n, j
+    n = UBound(hs) + 1
+    ReDim q(n - 1)
+    For k = 0 To n - 1
+        Set q(k) = PuntoXYZ(x + hs(k) * hx, y + hs(k) * hy, z + vs(k))
+    Next
+    Set j = HSF.AddNewJoin(Rf(Linea3D(q(0), q(1))), Rf(Linea3D(q(1), q(2))))
+    For k = 2 To n - 1
+        j.AddElement Rf(Linea3D(q(k), q((k + 1) Mod n)))
+    Next
+    GSC.AppendHybridShape j
+    oPart.UpdateObject j
+    Set PerfilPoli = j
+End Function
+
+' rectángulo (h1, v1) - (h2, v2) en el mismo sistema local
+Function PerfilRect(x, y, z, hx, hy, h1, v1, h2, v2)
+    Set PerfilRect = PerfilPoli(x, y, z, hx, hy, Array(h1, h2, h2, h1), Array(v1, v1, v2, v2))
+End Function
+
+' ---------------------------------- GUÍA -------------------------------------------------
+' Elementos de la guía de un devanado (rectas y arcos de hélice) en la cara desplazada u
+Dim EL_OBJ(), EL_SA(), EL_SB(), NEL
+
+' longitud recorrida sobre las esquinas entre s = 0 y s (periódica: cada vuelta suma 2*pi*R)
+Function AcumArco(s)
+    Dim m, r, k, acc, ov
+    m = Int(s / CL)
+    r = s - m * CL
+    acc = 0
+    For k = 0 To NPK - 1
+        If PK_T(k) = "A" Then
+            ov = MinD(MaxD(r - PK_S0(k), 0), PK_LEN(k))
+            acc = acc + ov
+        End If
+    Next
+    AcumArco = m * 2 * Pi * CR + acc
+End Function
+
+' z del eje del cable: pendiente constante a lo largo de la propia guía (situada a W_UC de la
+' pared), es decir z lineal en su longitud de arco -> guía tangente-continua y paso exacto por
+' vuelta. Fuera de [0, sN] la guía sigue recta con la misma pendiente.
+Function ZGuia(i, sig)
+    Dim lam, sc
+    sc = MinD(MaxD(sig, 0), W_SN(i))
+    lam = sc + (W_UC(i) / CR) * W_DIR(i) * (AcumArco(W_S0(i) + W_DIR(i) * sc) - AcumArco(W_S0(i)))
+    ZGuia = W_Z0(i) + W_P(i) * (lam + sig - sc) / (CL + 2 * Pi * W_UC(i))
+End Function
+
+' punto de la pared, normal exterior y tangente de avance de la guía en sig
+' (fuera de [0, sN] la guía se prolonga recta por la tangente)
+Sub MarcoGuia(i, sig, px, py, nx, ny, tx, ty)
+    Dim sc, dd
+    sc = MinD(MaxD(sig, 0), W_SN(i))
+    EvalC W_S0(i) + W_DIR(i) * sc, px, py, nx, ny, tx, ty
+    tx = W_DIR(i) * tx: ty = W_DIR(i) * ty
+    dd = sig - sc
+    px = px + dd * tx: py = py + dd * ty
+End Sub
+
+Sub PuntoGuia(i, sig, u, x, y, z)
+    Dim px, py, nx, ny, tx, ty
+    MarcoGuia i, sig, px, py, nx, ny, tx, ty
+    x = px + u * nx: y = py + u * ny
+    z = ZGuia(i, sig)
+End Sub
+
+Sub OrdenaInserta(arr, n, v)
+    ' inserta v en arr(0..n-1) ordenado (sin duplicados cercanos)
+    Dim k, j
+    For k = 0 To n - 1
+        If Abs(arr(k) - v) < 0.0001 Then Exit Sub
+    Next
+    j = n
+    Do While j > 0
+        If arr(j - 1) > v Then
+            arr(j) = arr(j - 1)
+            j = j - 1
+        Else
+            Exit Do
+        End If
+    Loop
+    arr(j) = v
+    n = n + 1
+End Sub
+
+Sub ConstruirGuia(i, u, sa, sb, forzados)
+    Dim bp(), nbp, k, m, base, sg, m0, m1, f
+    Dim s1, s2, smid, kp, x1, y1, z1, x2, y2, z2, pA, pB, el, dphi, alt, pitch, cw
+    ReDim bp(NPK * (Int((sb - sa) / CL) + 4) + 20 + UBound(forzados) + 1)
+    nbp = 0
+    OrdenaInserta bp, nbp, sa
+    OrdenaInserta bp, nbp, sb
+    For Each f In forzados
+        If f > sa And f < sb Then OrdenaInserta bp, nbp, f
+    Next
+    ' cambios recta/esquina, solo dentro del tramo bobinado [0, sN] (fuera la guía es recta)
+    m0 = Int(sa / CL) - 1: m1 = Int(sb / CL) + 1
+    For k = 0 To NPK - 1
+        base = FMod(W_DIR(i) * (PK_S0(k) - W_S0(i)), CL)
+        For m = m0 To m1
+            sg = base + m * CL
+            If sg > MaxD(sa, 0) + 0.0001 And sg < MinD(sb, W_SN(i)) - 0.0001 Then OrdenaInserta bp, nbp, sg
+        Next
+    Next
+    NEL = 0
+    ReDim EL_OBJ(nbp), EL_SA(nbp), EL_SB(nbp)
+    If W_DIR(i) > 0 Then cw = False Else cw = True
+    PuntoGuia i, bp(0), u, x1, y1, z1
+    Set pA = PuntoXYZ(x1, y1, z1)
+    For k = 0 To nbp - 2
+        s1 = bp(k): s2 = bp(k + 1)
+        PuntoGuia i, s2, u, x2, y2, z2
+        Set pB = PuntoXYZ(x2, y2, z2)
+        smid = W_S0(i) + W_DIR(i) * 0.5 * (s1 + s2)
+        kp = IdxPieza(smid)
+        If s2 <= 0.000000001 Or s1 >= W_SN(i) - 0.000000001 Or PK_T(kp) = "L" Then
+            Set el = HSF.AddNewLinePtPt(Rf(pA), Rf(pB))
+        Else
+            dphi = (s2 - s1) / CR
+            alt = z2 - z1
+            pitch = alt * 2 * Pi / dphi
+            Set el = HSF.AddNewHelix(Rf(EJES(PK_E(kp))), False, Rf(pA), pitch, alt, cw, 0, 0, False)
+        End If
+        GSC.AppendHybridShape el
+        Set EL_OBJ(NEL) = el: EL_SA(NEL) = s1: EL_SB(NEL) = s2
+        NEL = NEL + 1
+        Set pA = pB: z1 = z2
+    Next
+End Sub
+
+' Une los elementos de la guía comprendidos en [sa, sb]
+Function UnirTramo(sa, sb, nombre)
+    Dim k, j, n
+    Set j = Nothing
+    n = 0
+    For k = 0 To NEL - 1
+        If EL_SA(k) >= sa - 0.0001 And EL_SB(k) <= sb + 0.0001 Then
+            If n = 0 Then
+                Set j = EL_OBJ(k)
+            ElseIf n = 1 Then
+                Set j = HSF.AddNewJoin(Rf(j), Rf(EL_OBJ(k)))
+            Else
+                j.AddElement Rf(EL_OBJ(k))
+            End If
+            n = n + 1
+        End If
+    Next
+    If n > 1 Then
+        j.SetConnex True
+        j.SetManifold True
+        j.SetSimplify False
+        j.SetSuppressMode False
+        j.SetDeviation 0.001
+        GSC.AppendHybridShape j
+        j.Name = nombre
+    End If
+    Set UnirTramo = j
+End Function
+
+' Barrido de un perfil rectangular (u relativos a la guía, zeta) con dirección de arrastre Z
+Function SlotRect(body, i, guia, sig0, u, ua, ub, za, zb, nombre)
+    Dim x, y, z, px, py, nx, ny, tx, ty, pr, sl
+    PuntoGuia i, sig0, u, x, y, z
+    MarcoGuia i, sig0, px, py, nx, ny, tx, ty
+    Set pr = PerfilRect(x, y, z, nx, ny, ua - u, za, ub - u, zb)
+    oPart.InWorkObject = body
+    Set sl = SF.AddNewSlotFromRef(Rf(pr), Rf(guia))
+    sl.PullingDirElement = REFZ
+    sl.Name = nombre
+    Set SlotRect = sl
+End Function
+
+' ---------------------------------- CONSTRUCCIÓN -------------------------------------------
+Sub CATMain()
+    Dim i, sk, f2d, pad, bd, pl, dz, sN, L, ext, dsig, dl, gG, x, y, z, px, py, nx, ny, tx, ty
+    Dim sl, addf, guias, hw, kk, Fm, pk, lineZ, t0, msg, ua, ub, sent, mitad, hn, ch, ein, hs, vs
+
+    t0 = Timer
+    Parametros
+    If Not Calcular() Then
+        Mensaje "No se puede construir el carrete:" & vbCrLf & ERRORES
+        Exit Sub
+    End If
+
+    Set oDoc = CATIA.Documents.Add("Part")
+    Set oPart = oDoc.Part
+    On Error Resume Next
+    oDoc.Product.PartNumber = NOMBRE_PIEZA
+    On Error GoTo 0
+    Set HSF = oPart.HybridShapeFactory
+    Set SF = oPart.ShapeFactory
+    Set oBody = oPart.MainBody
+    Set GSC = oPart.HybridBodies.Add()
+    GSC.Name = "Construccion"
+    L = CL
+
+    ' eje Z (dirección de arrastre) y ejes verticales de las 4 esquinas
+    Set lineZ = HSF.AddNewLinePtDir(Rf(PuntoXYZ(0, 0, 0)), HSF.AddNewDirectionByCoord(0, 0, 1), 0, ALTURA, False)
+    GSC.AppendHybridShape lineZ
+    lineZ.Name = "EjeZ"
+    Set REFZ = Rf(lineZ)
+    For kk = 0 To 3
+        Set EJES(kk) = HSF.AddNewLinePtDir(Rf(PuntoXYZ(ESQ_X(kk), ESQ_Y(kk), 0)), _
+                                        HSF.AddNewDirectionByCoord(0, 0, 1), 0, ALTURA, False)
+        GSC.AppendHybridShape EJES(kk)
+        EJES(kk).Name = "EjeEsquina" & (kk + 1)
+    Next
+
+    ' ---- Pared
+    Set sk = oBody.Sketches.Add(oPart.OriginElements.PlaneXY)
+    Set f2d = sk.OpenEdition()
+    RectRed2D f2d, CA, CB, CR
+    RectRed2D f2d, ANCHO_INT / 2, FONDO_INT / 2, R_INT
+    sk.CloseEdition
+    oPart.InWorkObject = oBody
+    Set pad = SF.AddNewPad(sk, ALTURA)
+    pad.Name = "Pared"
+    oPart.Update
+
+    ' ---- Devanados
+    For i = 0 To NDEV - 1
+        sN = W_SN(i)
+        If LCase(EXTREMOS) = "helicoidal" Then
+            dz = 0.01
+            dsig = MinD(0.5, 0.01 * L)
+            ext = MinD(2 * W_RG(i), 0.05 * L)
+        Else
+            dz = 0: dsig = 0
+            ' extremos planos: la ranura se prolonga recta hasta salir de la banda por la esquina
+            ext = Sqr((CR + W_F(i) + W_RG(i) + 0.5) ^ 2 - (CR + W_UC(i)) ^ 2)
+        End If
+        dl = MinD(0.05, 0.01 * W_P(i))
+
+        Set bd = oPart.Bodies.Add()
+        bd.Name = "Devanado" & (i + 1)
+        oPart.InWorkObject = bd
+
+        ' prisma anular
+        PadAnular bd, W_EI(i) - dz, W_ES(i) - W_EI(i) + 2 * dz, W_F(i), "Banda" & (i + 1)
+
+        ' guía (en el centro de la ranura, u = UC) con cortes en los puntos necesarios
+        guias = Array(-ext, -dsig, 0, 0.5 * L, L, sN - L, sN - 0.5 * L, sN, sN + dsig, sN + ext)
+        ConstruirGuia i, W_UC(i), -MaxD(ext, dsig), sN + MaxD(ext, dsig), guias
+        oPart.Update
+
+        ' ranura: circunferencia barrida (prolongada recta por la tangente en los extremos)
+        Set gG = UnirTramo(-ext, sN + ext, "GuiaRanura" & (i + 1))
+        PuntoGuia i, -ext, W_UC(i), x, y, z
+        MarcoGuia i, -ext, px, py, nx, ny, tx, ty
+        oPart.InWorkObject = bd
+        Set sl = SF.AddNewSlotFromRef(Rf(PerfilCirculo(x, y, z, tx, ty, W_RG(i))), Rf(gG))
+        sl.PullingDirElement = REFZ
+        sl.Name = "Ranura" & (i + 1)
+        oPart.Update
+
+        ' extremos helicoidales: cuñas (media vuelta cada una)
+        If LCase(EXTREMOS) = "helicoidal" Then
+            hw = W_P(i) + 1.5
+            ua = -EPS_B - 0.3: ub = W_F(i) + 0.3
+            SlotRect bd, i, UnirTramo(-dsig, 0.5 * L, "GuiaCunaInf1_" & (i + 1)), -dsig, W_UC(i), ua, ub, _
+                     -W_P(i) / 2 + dl - hw, -W_P(i) / 2 + dl, "CunaInf1_" & (i + 1)
+            SlotRect bd, i, UnirTramo(0.5 * L, L, "GuiaCunaInf2_" & (i + 1)), 0.5 * L, W_UC(i), ua, ub, _
+                     -W_P(i) / 2 + dl - hw, -W_P(i) / 2 + dl, "CunaInf2_" & (i + 1)
+            SlotRect bd, i, UnirTramo(sN - L, sN - 0.5 * L, "GuiaCunaSup1_" & (i + 1)), sN - L, W_UC(i), ua, ub, _
+                     W_P(i) / 2 - dl, W_P(i) / 2 - dl + hw, "CunaSup1_" & (i + 1)
+            SlotRect bd, i, UnirTramo(sN - 0.5 * L, sN + dsig, "GuiaCunaSup2_" & (i + 1)), sN - 0.5 * L, W_UC(i), ua, ub, _
+                     W_P(i) / 2 - dl, W_P(i) / 2 - dl + hw, "CunaSup2_" & (i + 1)
+            oPart.Update
+        End If
+
+        oPart.InWorkObject = oBody
+        Set addf = SF.AddNewAdd(bd)
+        oPart.Update
+    Next
+
+    ' ---- Pestañas horizontales
+    For kk = 0 To NPEST - 1
+        PadAnular oBody, P_ZA(kk), P_ZB(kk) - P_ZA(kk), PESTANA_VUELO, "Pestana" & (kk + 1)
+    Next
+    oPart.Update
+
+    ' ---- Nervios interiores: perfil vertical (normal de la cara y Z) con chaflanes de entrada,
+    ' Pad simétrico a lo ancho; arranca dentro de la pared (PARED / 2) para unirse a ella
+    ein = 0.5 * PARED
+    For kk = 0 To N_NERV - 1
+        If NV_NX(kk) <> 0 Then mitad = ANCHO_INT / 2 Else mitad = FONDO_INT / 2
+        tx = -NV_NY(kk): ty = NV_NX(kk)
+        x = NV_NX(kk) * mitad + NV_T(kk) * tx: y = NV_NY(kk) * mitad + NV_T(kk) * ty
+        hn = NV_H(kk): ch = NV_CH(kk)
+        ' coordenada horizontal local a lo largo de la normal exterior: + hacia la pared
+        If ch > 0.000001 Then
+            hs = Array(ein, -(hn - ch), -hn, -hn, -(hn - ch), ein)
+            vs = Array(0, 0, ch, ALTURA - ch, ALTURA, ALTURA)
+        Else
+            hs = Array(ein, -hn, -hn, ein)
+            vs = Array(0, 0, ALTURA, ALTURA)
+        End If
+        Set pl = PerfilPoli(x, y, 0, NV_NX(kk), NV_NY(kk), hs, vs)
+        oPart.InWorkObject = oBody
+        Set pad = SF.AddNewPadFromRef(Rf(pl), NERVIO_ANCHO / 2)
+        pad.IsSymmetric = True
+        pad.Name = "Nervio" & (kk + 1)
+    Next
+    oPart.Update
+
+    ' ---- Ranuras de bridas (horizontales, pasantes)
+    Fm = 0
+    For i = 0 To NDEV - 1
+        Fm = MaxD(Fm, W_F(i))
+    Next
+    For kk = 0 To NVENT - 1
+        EvalC V_S(kk), px, py, nx, ny, tx, ty
+        x = px - 0.5 * PARED * nx: y = py - 0.5 * PARED * ny
+        Set pl = PerfilRect(x, y, V_Z(kk), tx, ty, -W_VENT / 2, -H_VENT / 2, W_VENT / 2, H_VENT / 2)
+        oPart.InWorkObject = oBody
+        Set pk = SF.AddNewPocketFromRef(Rf(pl), Fm + 0.5 * PARED + 1)
+        pk.IsSymmetric = True
+        pk.Name = "Brida" & (kk + 1)
+    Next
+    oPart.Update
+
+    ' ocultar construcción
+    Dim sel
+    Set sel = oDoc.Selection
+    sel.Clear
+    sel.Add GSC
+    sel.VisProperties.SetShow 1
+    sel.Clear
+    oDoc.Part.Update
+    On Error Resume Next
+    CATIA.ActiveWindow.ActiveViewer.Reframe
+    On Error GoTo 0
+
+    If EXPORTAR_STL <> "" Then oDoc.ExportData EXPORTAR_STL, "stl"
+
+    msg = "Carrete generado en " & Fmt(Timer - t0) & " s" & vbCrLf
+    msg = msg & "Altura " & Fmt(ALTURA) & " mm, margen inferior " & Fmt(MARGEN_INF) & ", superior " & Fmt(MARGEN_SUP) & _
+          " (se calcula: " & COTA_CALCULADA & ")" & vbCrLf
+    If N_NERV > 0 Then msg = msg & N_NERV & " nervios interiores (núcleo " & Fmt(NUC_W) & " x " & Fmt(NUC_D) & " mm)" & vbCrLf
+    For i = 0 To NDEV - 1
+        If W_DIR(i) > 0 Then sent = "D" Else sent = "I"
+        msg = msg & "Devanado " & (i + 1) & ": " & FormatNumber(W_N(i), 2, -1, 0, 0) & " vueltas " & sent & _
+              " (pedidas " & W_NP(i) & "), entra por " & W_CI(i) & " y sale por " & W_CF(i) & _
+              ", paso " & Fmt(W_P(i)) & " mm, pared entre ranuras " & Fmt(W_P(i) - 2 * W_RG(i)) & " mm" & vbCrLf
+    Next
+    If AVISOS <> "" Then msg = msg & AVISOS
+    Mensaje msg
+End Sub

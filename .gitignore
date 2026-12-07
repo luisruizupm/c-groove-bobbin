@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Diseños previos (no se publican)
+Ejemplos_Previos/
+
+# Salidas generadas (skill / pruebas)
+salidas/
+
+# Editores y configuración local
+.vscode/
+.claude/settings.local.json

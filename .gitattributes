@@ -1,0 +1,3 @@
+# La macro de CATIA va en cp1252 + CRLF y el script de Fusion en CRLF: git no debe tocarlos
+*.catvbs -text
+fusion/Carrete/Carrete.py -text

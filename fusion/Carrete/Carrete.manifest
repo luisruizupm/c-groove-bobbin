@@ -1,0 +1,10 @@
+{
+	"autodeskProduct": "Fusion",
+	"type": "script",
+	"author": "",
+	"description": {
+		"": "Genera un carrete para devanados con ranura helicoidal en C y ventanas para bridas"
+	},
+	"supportedOS": "windows|mac",
+	"editEnabled": true
+}
