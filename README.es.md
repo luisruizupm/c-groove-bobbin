@@ -5,7 +5,9 @@
 Generación paramétrica de carretes para devanados de inductores y transformadores, con una o
 varias ranuras helicoidales en forma de C para encajar el cable, ranuras para bridas junto a la
 entrada y la salida de cada devanado, pestañas horizontales y nervios interiores opcionales.
-La misma geometría está implementada de tres formas:
+El carrete puede ser **rectangular**, **redondo** (circular o, como opción avanzada, elíptico) o
+**poligonal** (regular o, como opción avanzada, cualquier polígono convexo dado por sus
+vértices). La misma geometría está implementada de tres formas:
 
 | Carpeta | Qué es | Salida |
 |---|---|---|
@@ -20,7 +22,9 @@ Las tres comparten parámetros y convenios y se comprueban unas contra otras:
 * con 1 y 2 devanados, sentidos D e I, extremos helicoidales y planos, pestañas y nervios, el
   volumen exacto de CATIA y de Fusion coincide con el de la malla Python en menos de un 0,02 %;
   los vértices del STL de CATIA quedan a menos de 0,003 mm de la malla Python y los de Fusion a
-  menos de 0,06 mm (en los dos sentidos; lo que queda es el facetado de los STL).
+  menos de 0,06 mm (en los dos sentidos; lo que queda es el facetado de los STL). Los carretes
+  redondos, elípticos, hexagonales y poligonales irregulares se han comprobado igual en CATIA
+  (< 0,015 mm, < 0,02 %).
 
 ---
 
@@ -37,6 +41,12 @@ pip install numpy manifold3d pillow matplotlib
 ### Uso
 * Doble clic en `Carrete.pyw`, o `python -m carrete [parametros.json]`.
 * Edita los parámetros a la izquierda; **Actualizar vista** (o marca *Actualizar al editar*).
+* **Forma**: las pestañas de arriba de *Núcleo y pared* eligen la forma. *Rectangular*: ancho y
+  fondo interiores. *Redondo*: diámetro interior; marca *Elíptico (avanzado)* para dar otro
+  diámetro en Y. *Poligonal*: número de lados y medida interior entre caras (la cara 1 mira a
+  +X); marca *Polígono irregular (avanzado)* para escribir en su lugar los vértices interiores
+  (se rellena con el polígono regular actual para que lo edites). Las caras que ofrece la tabla
+  de devanados siguen a la forma.
   La pestaña *Vista 3D* se gira arrastrando, y el triedro de la esquina (X rojo, Y verde, Z azul)
   gira con la pieza; *Secciones* muestra cortes x = 0, y = 0 y la planta
   con el inicio (verde) y el final (rojo) de cada devanado.
@@ -77,9 +87,13 @@ pip install numpy manifold3d pillow matplotlib
 ### Parámetros (mm y grados)
 | Parámetro | Significado |
 |---|---|
-| `ancho_int`, `fondo_int` | Hueco interior libre (X, Y). Las esquinas interiores tienen radio `radio_ext − pared` (o vivas si es ≤ 0); el resumen da el núcleo máximo de esquinas vivas que cabe. |
+| `forma` | Forma: `rectangular`, `redondo` o `poligonal`. |
+| `ancho_int`, `fondo_int` | Rectangular: hueco interior libre (X, Y). Las esquinas interiores tienen radio `radio_ext − pared` (o vivas si es ≤ 0); el resumen da el núcleo máximo de esquinas vivas que cabe. |
+| `diam_int`, `diam_int_y` | Redondo: diámetro interior (en X) y, si `diam_int_y` > 0, diámetro interior en Y (elíptico; 0 = circular). La elipse se aproxima con 24 arcos tangentes (error muy por debajo de la centésima en proporciones normales). |
+| `lados`, `entrecaras_int` | Polígono regular: número de lados y distancia interior entre caras opuestas (diámetro inscrito). La cara 1 mira a +X y las demás se numeran en sentido antihorario. |
+| `vertices` | Polígono irregular (si no está vacío manda sobre `lados` y `entrecaras_int`): `"x1 y1; x2 y2; …"`, las esquinas vivas de la cara interior, convexo. La cara 1 va del vértice 1 al 2. |
 | `pared` | Grosor de la pared que abraza el núcleo. |
-| `radio_ext` | Radio de acuerdo de la cara exterior de la pared (por donde dobla el cable). |
+| `radio_ext` | Radio de acuerdo de la cara exterior de la pared (por donde dobla el cable); rectangular y poligonal. |
 | `altura` | Altura total del carrete (pestañas incluidas). |
 | `diam_cable` | Diámetro del cable (se puede cambiar por devanado). |
 | `holgura` | Holgura radial cable-ranura: radio de ranura = d/2 + holgura. |
@@ -93,10 +107,10 @@ pip install numpy manifold3d pillow matplotlib
 | `brida_ancho`, `brida_espesor`, `brida_holgura` | Bridas: cada ranura mide (ancho + 2·holgura) en horizontal × (espesor + 2·holgura) en vertical. Por defecto 5 × 1,5 mm, como en los carretes originales. |
 | `brida_dist` | Distancia desde el extremo de la cara (donde el cable entra en la ranura o sale de ella) hasta la ranura de brida. |
 | `pestana_inf`, `pestana_sup`, `pestana_entre` | Pestañas horizontales abajo, arriba y en el centro de cada hueco entre devanados. |
-| `pestana_vuelo`, `pestana_espesor` | Cuánto sobresale la pestaña de la cara exterior de la pared (es un desplazamiento del rectángulo redondeado: radio `radio_ext + vuelo`) y su espesor. |
-| `nervios` | Nervios interiores por cara (0 = ninguno), repartidos a lo largo de cada cara plana interior. Llegan hasta el núcleo y lo fijan: el hueco interior es mayor que el núcleo por los radios de acuerdo y sin nervios el carrete baila. |
+| `pestana_vuelo`, `pestana_espesor` | Cuánto sobresale la pestaña de la cara exterior de la pared (es un desplazamiento del contorno de la pared: radio `radio_ext + vuelo`) y su espesor. |
+| `nervios` | Nervios interiores por cara (0 = ninguno), repartidos a lo largo de cada cara plana interior; en los redondos, el número total de nervios, repartidos por igual alrededor del interior empezando en +X. Llegan hasta el núcleo y lo fijan: el hueco interior es mayor que el núcleo por los radios de acuerdo y sin nervios el carrete baila. |
 | `nervio_ancho` | Ancho de cada nervio. |
-| `nucleo_ancho`, `nucleo_fondo` | Núcleo en X e Y. 0 = el mayor que cabe con esquinas vivas (si das solo uno, el otro es el mayor que cabe con él). Si el núcleo no cabe por las esquinas, error. |
+| `nucleo_ancho`, `nucleo_fondo` | Rectangular: núcleo en X e Y. 0 = el mayor que cabe con esquinas vivas (si das solo uno, el otro es el mayor que cabe con él). Si el núcleo no cabe por las esquinas, error. Poligonal: `nucleo_ancho` es la medida entre caras de un núcleo de la misma forma que el interior (0 = el mayor que cabe con esquinas vivas). Redondo: `nucleo_ancho` es el diámetro de un núcleo redondo (0 = el diámetro interior, que no deja sitio a los nervios). `nucleo_fondo` solo se usa en el rectangular. |
 | `nervio_holgura` | Holgura entre nervio y núcleo por cada lado (negativa = apriete). Alto del nervio = (interior − núcleo)/2 − holgura. |
 | `nervio_chaflan` | Chaflán de entrada a 45° arriba y abajo de la punta del nervio (como mucho 0,8 × alto). |
 | `res_angulo`, `res_circulo` | Resolución de la malla (solo programa Python). |
@@ -104,7 +118,9 @@ pip install numpy manifold3d pillow matplotlib
 Por devanado (de abajo arriba):
 * `vueltas` (número real), `sentido` (D = dextrógiro, antihorario visto desde arriba al subir;
   I = levógiro).
-* `cara_inicio` (`+X`, `+Y`, `-X`, `-Y`): cara por la que entra el cable. El devanado empieza
+* `cara_inicio` (`+X`, `+Y`, `-X`, `-Y`; en los poligonales `1`, `2`…, y también se admiten
+  `+X`… con el significado de la cara cuya normal está más próxima a esa dirección; en los
+  redondos las "caras" son los puntos cuya normal mira a +X, +Y, -X o -Y): cara por la que entra el cable. El devanado empieza
   en el **extremo** de esa cara, justo donde acaba la esquina: el cable llega recto, tangente a
   la cara, y no hay que doblarlo para meterlo en la ranura.
 * `cara_fin` (`auto`, `+X`, `+Y`, `-X`, `-Y`): cara por la que sale. El devanado termina en el
@@ -113,7 +129,8 @@ Por devanado (de abajo arriba):
   al pedido; con `auto` se prueban las cuatro caras. El resumen da las vueltas reales y la cara
   de salida. Ejemplo: 10 vueltas entrando por `-Y` con `auto` dan 9,98 vueltas que salen por el
   final de la cara anterior (la misma esquina por la que entró, una altura más arriba); con
-  10,5 vueltas sale por el lado opuesto.
+  10,5 vueltas sale por el lado opuesto. En los redondos `auto` da exactamente las vueltas
+  pedidas y el resumen da la dirección de la salida (por ejemplo `90°`).
 * Opcionales: `diam_cable`, `paso` (dato salvo con `cota_calculada = paso`; vacío = 2·r +
   máx(`land_min`, 1)), `sep_siguiente`, `bridas_inicio`, `bridas_fin`.
 
@@ -178,8 +195,12 @@ Los barridos largos son lentos en Fusion: un carrete con muchas vueltas puede ta
 
 ## 4. Geometría (común a las tres versiones)
 
-* Eje del núcleo = Z (z = 0 abajo), X = ancho, Y = fondo. La cara exterior de la pared es un
-  rectángulo redondeado; `s` es la longitud de arco sobre ella (antihoraria, s = 0 en +X).
+* Eje del núcleo = Z (z = 0 abajo), X = ancho, Y = fondo. La cara exterior de la pared es una
+  cadena cerrada y convexa de arcos de circunferencia unidos por rectas tangentes: un rectángulo
+  o polígono redondeado (un arco por esquina; el polígono exterior es el interior desplazado
+  `pared`), un círculo (4 arcos) o una elipse (24 arcos tangentes). La cara interior es ese
+  contorno desplazado −`pared` (las esquinas quedan vivas si `radio_ext` ≤ `pared`). `s` es la
+  longitud de arco sobre la cara exterior (antihoraria, s = 0 en el centro de la cara 1, en +X).
 * **Guía** = eje del cable, a `fondo_c + radio de ranura` de la pared. Su pendiente es
   constante a lo largo de ella misma: rectas en las caras planas y arcos de hélice en las
   esquinas, tangente-continua, y cada vuelta sube exactamente un paso. La longitud de cable por
@@ -212,7 +233,9 @@ Los barridos largos son lentos en Fusion: un carrete con muchas vueltas puede ta
   dentro de la pared para quedar unidos a ella; la punta lleva un chaflán de 45° arriba y abajo
   para que el núcleo entre bien. Con n nervios por cara, sus centros están en
   (k + ½)/n del tramo recto de la cara interior. Si el núcleo ya toca la pared en una dirección
-  (hueco < 0,05 mm), esas caras no llevan nervios.
+  (hueco < 0,05 mm), esas caras no llevan nervios. En los redondos los nervios se reparten por
+  igual a lo largo de la cara interior, cada uno con el alto que necesita para llegar al núcleo
+  redondo (distinto en una elipse), y tienen que caber alrededor del núcleo.
 
 ## 5. Limitaciones y cosas a decidir
 * La brida pasa por dentro, entre la pared y el núcleo: si ese hueco es menor que el espesor de
@@ -223,6 +246,10 @@ Los barridos largos son lentos en Fusion: un carrete con muchas vueltas puede ta
 * Si las ranuras de dos devanados caen juntas, se funden en un hueco mayor (el programa avisa).
 * El script de Fusion y la macro de CATIA no avisan de todo lo que avisa el programa Python
   (por ejemplo, solapes entre ranuras); conviene revisar primero en la interfaz.
+* Las formas redonda y poligonal se han comprobado en CATIA; en Fusion solo sus cálculos
+  (idénticos a los de Python), todavía no una construcción dentro de Fusion.
+* En un carrete elíptico la guía de CATIA usa una hélice por arco y vuelta (24 por vuelta), así
+  que los devanados largos tardan más en construirse.
 
 ## 6. Pruebas (`pruebas/`)
 Comprueban que las tres versiones dan lo mismo (detalles en `docs/claude/validacion.md`):

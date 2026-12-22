@@ -16,7 +16,7 @@ import time
 import numpy as np
 import manifold3d as mf
 
-from .modelo import Carrete, Disposicion, calcular, rect_redondeado, ext_ranura
+from .modelo import Carrete, Disposicion, calcular, ext_ranura
 from .idioma import t as tr
 
 
@@ -136,16 +136,16 @@ def construir(c: Carrete, dp: Disposicion | None = None, log=print):
     # Pared, con los nervios interiores en la misma sección (arrancan dentro de la pared,
     # q = -pared/2, para unirse a ella); los chaflanes se quitan al final con cuñas
     ext = cont.poligono(0.0, 0.25)
-    inn = rect_redondeado(c.ancho_int / 2, c.fondo_int / 2, dp.r_int, c.res_angulo)
+    inn = dp.cont_int.poligono(0.0)
     seccion = mf.CrossSection([ext, inn], mf.FillRule.EvenOdd)
     cunas = []
     if dp.nervios:
         rects = []
-        for (cara, nx, ny, t, h, ch) in dp.nervios:
-            Pf = np.array([nx, ny], float) * (c.ancho_int / 2 if nx else c.fondo_int / 2)
-            rects.append(nervio_2d(Pf, (nx, ny), t, h, dp.nervio_ancho, 0.5 * c.pared))
+        for (cara, px, py, nx, ny, h, ch) in dp.nervios:
+            Pf = np.array([px, py], float)
+            rects.append(nervio_2d(Pf, (nx, ny), 0.0, h, dp.nervio_ancho, 0.5 * c.pared))
             if ch > 1e-6:
-                cunas += cunas_chaflan(Pf, (nx, ny), t, h, ch, dp.nervio_ancho, dp.altura)
+                cunas += cunas_chaflan(Pf, (nx, ny), 0.0, h, ch, dp.nervio_ancho, dp.altura)
         seccion = mf.CrossSection.batch_boolean([seccion] + rects, mf.OpType.Add)
     pared = mf.Manifold.extrude(seccion, dp.altura)
 

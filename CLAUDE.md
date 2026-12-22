@@ -1,7 +1,8 @@
 # Carretes con ranura helicoidal en C
 
 Generador paramétrico de carretes impresos en 3D para bobinar transformadores e inductores:
-una pared con forma de rectángulo redondeado alrededor del núcleo, con una ranura helicoidal
+una pared alrededor del núcleo (rectangular, redonda circular o elíptica, o poligonal regular o
+irregular: siempre arcos tangentes unidos por rectas), con una ranura helicoidal
 en C que sujeta el cable. Además lleva pestañas, ranuras para bridas y nervios interiores.
 El manual para el usuario es README.md (inglés, el que muestra GitHub) y README.es.md (español).
 
@@ -22,7 +23,7 @@ python -m carrete p.json -o x.stl --png v.png   # STL y vista previa (3 vistas)
 python -m carrete p.json --catia m.catvbs --fusion Nombre.py   # macro / script con esos parámetros
 python pruebas/test_plantillas.py   # parámetros por defecto de las plantillas CATIA/Fusion == Carrete()
 python pruebas/test_logica.py       # calcular() idéntico en Python, Fusion y CATIA (cscript)
-python pruebas/test_robustez.py     # 311 mallas aleatorias cerradas y limpias (~45 s)
+python pruebas/test_robustez.py     # 290 mallas aleatorias cerradas y limpias (~75 s)
 python pruebas/test_gui.py          # prueba de humo de la interfaz
 python pruebas/validar_cad.py catia|fusion ejemplos/dos_devanados.json   # construye en el CAD y compara
 ```

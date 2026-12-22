@@ -17,7 +17,8 @@ matplotlib.use("TkAgg")
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 
-from .modelo import Carrete, Devanado, calcular, resumen, CARAS, COTAS
+from .modelo import (Carrete, Contorno, Devanado, calcular, resumen, geometria, resolver_cara, texto_nervios,
+                     vertices_poligono, nombre_medidas, CARAS, COTAS, FORMAS)
 from . import malla as ml
 from . import exportar as ex
 from .vista import dibujar_ejes, render
@@ -30,10 +31,18 @@ COTA_TXT = {"paso": "paso (rellena la altura)", "altura": "altura total",
 EXTREMOS = ("helicoidal", "plano")
 COLOR_CALC = "#0645ad"   # cotas calculadas
 
+# pestañas de forma (dentro de "Núcleo y pared"): forma -> (título, campos, campo avanzado)
+FORMAS_UI = {
+    "rectangular": ("Rectangular", [("ancho_int", "Ancho interior X (mm)"),
+                                    ("fondo_int", "Fondo interior Y (mm)")], None),
+    "redondo": ("Redondo", [("diam_int", "Diámetro interior (mm)")],
+                ("diam_int_y", "Elíptico (avanzado)", "Diámetro interior en Y (mm)")),
+    "poligonal": ("Poligonal", [("lados", "Número de lados", [str(n) for n in range(3, 13)]),
+                                ("entrecaras_int", "Interior entre caras (mm)")],
+                  ("vertices", "Polígono irregular (avanzado)", "Vértices interiores x y; … (mm)")),
+}
 CAMPOS = [
     ("Núcleo y pared", [
-        ("ancho_int", "Ancho interior X (mm)"),
-        ("fondo_int", "Fondo interior Y (mm)"),
         ("pared", "Grosor de pared (mm)"),
         ("radio_ext", "Radio acuerdo exterior (mm)"),
         ("altura", "Altura total (mm)"),
@@ -66,7 +75,7 @@ CAMPOS = [
         ("pestana_espesor", "Espesor (mm)"),
     ]),
     ("Nervios interiores (tocan el núcleo y fijan el carrete)", [
-        ("nervios", "Nervios por cara (0 = sin nervios)", ["0", "1", "2", "3", "4"]),
+        ("nervios", "Nervios por cara (0 = sin nervios)", [str(n) for n in range(13)]),
         ("nervio_ancho", "Ancho del nervio (mm)"),
         ("nucleo_ancho", "Núcleo en X (mm, 0 = el mayor que cabe)"),
         ("nucleo_fondo", "Núcleo en Y (mm, 0 = el mayor que cabe)"),
@@ -83,6 +92,12 @@ COLS_DEV = [("vueltas", "Vueltas", 6), ("sentido", "Sentido", 4), ("cara_inicio"
             ("cara_fin", "Sale", 5),
             ("diam_cable", "Ø cable", 6), ("paso", "Paso", 6), ("sep_siguiente", "Sep. sig.", 6),
             ("bridas_inicio", "Br. ini", 0), ("bridas_fin", "Br. fin", 0)]
+# etiquetas que cambian con la forma: clave -> {forma: etiqueta} (las demás formas usan la rectangular)
+ETIQ_FORMA = {
+    "nervios": {"redondo": "Nervios en total (0 = sin nervios)"},
+    "nucleo_ancho": {"redondo": "Diámetro del núcleo (mm, 0 = el mayor que cabe)",
+                     "poligonal": "Núcleo entre caras (mm, 0 = el mayor que cabe)"},
+}
 # campos de Disposición que pueden ser la cota calculada
 CAMPO_COTA = {"altura": ("altura",), "margen_sup": ("margen_sup",), "margenes": ("margen_inf", "margen_sup")}
 
@@ -94,6 +109,7 @@ class App(tk.Tk):
         self.geometry("1400x900")
         self.c = c or Carrete()
         self.vars = {}
+        self.etiquetas = {}
         self.filas = []
         self.pieza = None
         self.malla = (None, None)
@@ -126,7 +142,7 @@ class App(tk.Tk):
         self._job = self._job3d = None
         for w in self.winfo_children():
             w.destroy()
-        self.vars, self.filas = {}, []
+        self.vars, self.filas, self.etiquetas = {}, [], {}
         self.title(t("Generador de carretes con ranura en C"))
         self._construir_ui()
         self._cargar_en_ui(c)
@@ -212,26 +228,138 @@ class App(tk.Tk):
         self.txt = tk.Text(der, height=9, wrap="word", font=("Consolas", 9))
         self.txt.pack(fill="x", padx=6, pady=4)
 
+    def _campo(self, lf, r, cmp):
+        """Etiqueta y control de un parámetro en la fila r del marco lf."""
+        clave, etiqueta = cmp[0], cmp[1]
+        et = ttk.Label(lf, text=t(etiqueta))
+        et.grid(row=r, column=0, sticky="w", padx=4, pady=1)
+        self.etiquetas[clave] = et
+        if len(cmp) > 2 and cmp[2] == "bool":
+            v = tk.BooleanVar()
+            w = ttk.Checkbutton(lf, variable=v)
+        elif len(cmp) > 2:
+            v = tk.StringVar()
+            op = [t(o) for o in cmp[2]]
+            w = ttk.Combobox(lf, textvariable=v, values=op, state="readonly",
+                             width=max(10, max(len(o) for o in op) + 1))
+        else:
+            v = tk.StringVar()
+            w = ttk.Entry(lf, textvariable=v, width=12)
+        w.grid(row=r, column=1, sticky="e", padx=4, pady=1)
+        v.trace_add("write", lambda *a: self._cambio())
+        self.vars[clave] = (v, w)
+
+    def _formas(self, lf):
+        """Pestañas Rectangular | Redondo | Poligonal con las medidas interiores de cada forma y,
+        en las dos últimas, una casilla de ajustes avanzados (elíptico / polígono irregular)."""
+        self.nb_forma = ttk.Notebook(lf)
+        self.nb_forma.grid(row=0, column=0, columnspan=2, sticky="ew", padx=4, pady=(2, 4))
+        self.avanzado = {}
+        for forma in FORMAS:
+            tit, campos, av = FORMAS_UI[forma]
+            f = ttk.Frame(self.nb_forma)
+            self.nb_forma.add(f, text=t(tit))
+            for r, cmp in enumerate(campos):
+                self._campo(f, r, cmp)
+            if av is not None:
+                clave, tit_av, etq = av
+                va = tk.BooleanVar(value=False)
+                r = len(campos)
+                ttk.Checkbutton(f, text=t(tit_av), variable=va,
+                                command=lambda fo=forma: self._avanzado(fo)).grid(row=r, column=0, columnspan=2,
+                                                                                    sticky="w", padx=4, pady=1)
+                fa = ttk.Frame(f)
+                et = ttk.Label(fa, text=t(etq))
+                v = tk.StringVar()
+                ancho = 40 if clave == "vertices" else 12
+                w = ttk.Entry(fa, textvariable=v, width=ancho)
+                if clave == "vertices":
+                    et.grid(row=0, column=0, sticky="w")
+                    w.grid(row=1, column=0, sticky="ew")
+                    ttk.Label(fa, text=t("Esquinas vivas de la cara interior, polígono convexo; la cara 1 va del "
+                                         "vértice 1 al 2."), foreground="#555", wraplength=400
+                              ).grid(row=2, column=0, sticky="w")
+                    fa.columnconfigure(0, weight=1)
+                else:
+                    et.grid(row=0, column=0, sticky="w")
+                    w.grid(row=0, column=1, sticky="e", padx=4)
+                    fa.columnconfigure(0, weight=1)
+                v.trace_add("write", lambda *a: self._cambio())
+                self.vars[clave] = (v, w)
+                self.etiquetas[clave] = et
+                self.avanzado[forma] = (va, fa, r + 1, clave)
+            f.columnconfigure(0, weight=1)
+        self.nb_forma.bind("<<NotebookTabChanged>>", lambda e: self._cambio_forma())
+
+    def _forma(self):
+        return FORMAS[self.nb_forma.index(self.nb_forma.select())]
+
+    def _avanzado(self, forma, cambio=True):
+        """Muestra u oculta el campo avanzado de una forma. Al activar el polígono irregular sin
+        vértices se rellena con los del regular actual, para editarlos."""
+        va, fa, r, clave = self.avanzado[forma]
+        if va.get():
+            fa.grid(row=r, column=0, columnspan=2, sticky="ew", padx=4, pady=1)
+            v = self.vars[clave][0]
+            if cambio and not v.get().strip():
+                c = self._leer(silencioso=True) or self.c
+                if forma == "poligonal":
+                    c.vertices = ""
+                    try:
+                        Q = vertices_poligono(c)
+                    except (ValueError, ZeroDivisionError):
+                        Q = []
+                    v.set("; ".join(f"{self._fmt(x)} {self._fmt(y)}" for x, y in Q))
+                else:
+                    v.set(self._fmt(c.diam_int))
+        else:
+            fa.grid_remove()
+        if cambio:
+            self._cambio_forma()
+
+    def _cambio_forma(self):
+        """Ajusta etiquetas, campos activos y las caras de la tabla de devanados a la forma."""
+        if not hasattr(self, "nb_forma") or "nucleo_fondo" not in self.vars:
+            return
+        forma = self._forma()
+        irregular = self.avanzado["poligonal"][0].get()
+        self.vars["lados"][1].configure(state="disabled" if irregular else "readonly")
+        self.vars["entrecaras_int"][1].configure(state="disabled" if irregular else "normal")
+        elip = self.avanzado["redondo"][0].get()
+        self.etiquetas["diam_int"].configure(text=t("Diámetro interior en X (mm)" if elip else
+                                                    "Diámetro interior (mm)"))
+        for clave, d in ETIQ_FORMA.items():
+            base = next(cmp[1] for _, campos in CAMPOS for cmp in campos if cmp[0] == clave)
+            self.etiquetas[clave].configure(text=t(d.get(forma, base)))
+        self.vars["radio_ext"][1].configure(state="disabled" if forma == "redondo" else "normal")
+        self.vars["nucleo_fondo"][1].configure(state="normal" if forma == "rectangular" else "disabled")
+        if getattr(self, "_cargando", False):
+            return
+        c = self._leer(silencioso=True)
+        if c is not None and self.filas:
+            caras = self._caras(c)
+            if caras != getattr(self, "_caras_tabla", None):
+                self._rehacer_tabla(c.devanados)
+        self._cambio()
+
+    def _caras(self, c):
+        """Caras posibles con la forma de c (sin errores de geometría; si los hay, las del rectángulo)."""
+        arcos, caras, redondo, Q, er = geometria(c)
+        if er:
+            return list(CARAS), None
+        cont = Contorno(arcos, caras, 90.0, redondo)
+        return list(cont.caras), cont
+
     def _grupo(self, titulo, campos, fila):
         lf = ttk.LabelFrame(self.fp, text=t(titulo))
         lf.grid(row=fila, column=0, sticky="ew", padx=6, pady=4)
-        for r, cmp in enumerate(campos):
-            clave, etiqueta = cmp[0], cmp[1]
-            ttk.Label(lf, text=t(etiqueta)).grid(row=r, column=0, sticky="w", padx=4, pady=1)
-            if len(cmp) > 2 and cmp[2] == "bool":
-                v = tk.BooleanVar()
-                w = ttk.Checkbutton(lf, variable=v)
-            elif len(cmp) > 2:
-                v = tk.StringVar()
-                op = [t(o) for o in cmp[2]]
-                w = ttk.Combobox(lf, textvariable=v, values=op, state="readonly",
-                                 width=max(10, max(len(o) for o in op) + 1))
-            else:
-                v = tk.StringVar()
-                w = ttk.Entry(lf, textvariable=v, width=12)
-            w.grid(row=r, column=1, sticky="e", padx=4, pady=1)
-            v.trace_add("write", lambda *a: self._cambio())
-            self.vars[clave] = (v, w)
+        r0 = 0
+        if titulo == "Núcleo y pared":
+            self._formas(lf)
+            r0 = 1
+        for r, cmp in enumerate(campos, r0):
+            self._campo(lf, r, cmp)
+        clave = campos[-1][0]
         if clave == "nervio_chaflan":     # línea con los valores calculados de los nervios
             self.info_nervios = ttk.Label(lf, text="", foreground=COLOR_CALC, wraplength=430)
             self.info_nervios.grid(row=len(campos), column=0, columnspan=2, sticky="w", padx=4, pady=1)
@@ -242,6 +370,9 @@ class App(tk.Tk):
         for w in self.fdev.winfo_children():
             w.destroy()
         self.filas = []
+        c = self._leer(silencioso=True, sin_devanados=True) if hasattr(self, "nb_forma") else None
+        caras, cont = self._caras(c) if c is not None else (list(CARAS), None)
+        self._caras_tabla = caras
         ttk.Label(self.fdev, text="#").grid(row=0, column=0)
         for j, (_, tit, _) in enumerate(COLS_DEV):
             ttk.Label(self.fdev, text=t(tit)).grid(row=0, column=j + 1, padx=1)
@@ -258,8 +389,10 @@ class App(tk.Tk):
                     v = tk.StringVar(value=val)
                     w = ttk.Combobox(self.fdev, textvariable=v, values=["D", "I"], width=3, state="readonly")
                 elif k in ("cara_inicio", "cara_fin"):
+                    if cont is not None and val not in caras and val != "auto":
+                        val = resolver_cara(cont, val) or caras[0]     # +X... en un polígono -> su cara
                     v = tk.StringVar(value=val)
-                    op = list(CARAS) if k == "cara_inicio" else ["auto"] + list(CARAS)
+                    op = caras if k == "cara_inicio" else ["auto"] + caras
                     w = ttk.Combobox(self.fdev, textvariable=v, values=op, width=ancho, state="readonly")
                 else:
                     v = tk.StringVar(value="" if val is None else self._texto((k, i), val))
@@ -296,16 +429,32 @@ class App(tk.Tk):
                 val = t(COTA_TXT.get(val, val))
             elif k == "extremos":
                 val = t(val)
+            elif k in ("lados", "nervios"):
+                val = str(int(val))
+            elif k == "diam_int_y" and not val:
+                val = ""
             v.set(val if isinstance(val, (str, bool)) else self._texto(k, val))
+        self.avanzado["redondo"][0].set(c.diam_int_y > 0)
+        self.avanzado["poligonal"][0].set(bool(str(c.vertices).strip()))
+        for forma in ("redondo", "poligonal"):
+            self._avanzado(forma, cambio=False)
+        self.nb_forma.select(FORMAS.index(c.forma) if c.forma in FORMAS else 0)
         self._rehacer_tabla(c.devanados)
         self._cargando = False
+        self._cambio_forma()
 
-    def _leer(self, silencioso=False):
-        d = {}
+    def _leer(self, silencioso=False, sin_devanados=False):
+        d = {"forma": self._forma()}
         malos = []
         for k, (v, w) in self.vars.items():
             if isinstance(v, tk.BooleanVar):
                 d[k] = bool(v.get())
+                continue
+            if k == "vertices":
+                d[k] = v.get().strip() if self.avanzado["poligonal"][0].get() else ""
+                continue
+            if k == "diam_int_y" and not self.avanzado["redondo"][0].get():
+                d[k] = 0.0
                 continue
             s = v.get().strip().replace(",", ".")
             if k == "cota_calculada":
@@ -318,7 +467,7 @@ class App(tk.Tk):
                 d[k] = self._exactos[k][1]
                 continue
             try:
-                d[k] = int(float(s)) if k in ("res_circulo", "nervios") else float(s)
+                d[k] = int(float(s)) if k in ("res_circulo", "nervios", "lados") else float(s)
                 if isinstance(w, ttk.Entry):
                     w.configure(foreground="black")
             except ValueError:
@@ -326,7 +475,7 @@ class App(tk.Tk):
                 if isinstance(w, ttk.Entry):
                     w.configure(foreground="red")
         devs = []
-        for i, f in enumerate(self.filas):
+        for i, f in enumerate([] if sin_devanados else self.filas):
             dv = {}
             for k, vw in f.items():
                 if k.startswith("_"):          # etiquetas de valores calculados
@@ -352,7 +501,8 @@ class App(tk.Tk):
             if not silencioso:
                 self._info(t("Valores no válidos: ") + ", ".join(malos))
             return None
-        d["devanados"] = devs
+        if devs:
+            d["devanados"] = devs
         return Carrete.from_dict(d)
 
     def _info(self, s):
@@ -429,13 +579,15 @@ class App(tk.Tk):
                 f[k][1].configure(foreground="black")
             f["_reales"].configure(text=f"{d.n:.2f} {d.cara_fin}" if d is not None else "")
         if c.nervios > 0 and dp.nervios:
-            hs = {n[0][1]: n[4] for n in dp.nervios}
-            altos = ", ".join(t("{h:.2f} mm en ±{e}", h=h, e=e) for e, h in sorted(hs.items()))
-            txt = t("Núcleo {w:.2f} x {d:.2f} mm; nervios de {altos}", w=dp.nucleo[0], d=dp.nucleo[1], altos=altos)
-        elif dp.cont is not None:
-            txt = t("Núcleo máximo con esquinas vivas: {w:.2f} x {d:.2f} mm", w=dp.nucleo_max[0], d=dp.nucleo_max[1])
-        else:
+            txt = texto_nervios(c, dp)
+        elif dp.cont is None:
             txt = ""
+        elif dp.forma == "redondo":
+            txt = t("Núcleo máximo: diámetro {w:.2f} mm", w=dp.nucleo_max[0])
+        elif dp.forma == "poligonal":
+            txt = t("Núcleo máximo con esquinas vivas: {w:.2f} mm entre caras", w=dp.nucleo_max[0])
+        else:
+            txt = t("Núcleo máximo con esquinas vivas: {w:.2f} x {d:.2f} mm", w=dp.nucleo_max[0], d=dp.nucleo_max[1])
         self.info_nervios.configure(text=txt)
 
     def actualizar(self):
@@ -535,7 +687,7 @@ class App(tk.Tk):
                 return
         c = self.c
         nv = "-".join(f"{d.vueltas:g}{d.sentido}" for d in c.devanados)
-        defecto = f"carrete_{c.ancho_int:g}x{c.fondo_int:g}x{c.altura:g}_{nv}.stl"
+        defecto = f"carrete_{nombre_medidas(c)}x{c.altura:g}_{nv}.stl"
         ruta = filedialog.asksaveasfilename(defaultextension=".stl", initialfile=defecto,
                                             filetypes=[("STL", "*.stl")])
         if not ruta:
@@ -550,7 +702,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------ CATIA / Fusion
     def _nombre_base(self, c):
         nv = "-".join(f"{d.vueltas:g}{d.sentido}" for d in c.devanados)
-        return re.sub(r"\W", "_", f"Carrete_{c.ancho_int:g}x{c.fondo_int:g}_{nv}")
+        return re.sub(r"\W", "_", f"Carrete_{nombre_medidas(c)}_{nv}")
 
     def exportar_cad(self):
         """Ventana con el bloque de parámetros para la macro de CATIA y para el script de Fusion,

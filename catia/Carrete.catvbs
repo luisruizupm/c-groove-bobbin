@@ -6,7 +6,10 @@
 '
 '  Misma geometría que el programa Python (carrete/):
 '   - Eje del núcleo = Z, carrete de z = 0 a z = ALTURA. X = ancho, Y = fondo.
-'   - Caras: "+X", "+Y", "-X", "-Y". Cada devanado empieza en el extremo de la cara por la que
+'   - FORMA rectangular, redonda (circular o elíptica) o poligonal (regular o con VERTICES):
+'     siempre arcos tangentes unidos por rectas.
+'   - Caras: "+X", "+Y", "-X", "-Y" (poligonal: "1", "2"...; redondo: puntos de normal 0, 90,
+'     180 y 270 grados). Cada devanado empieza en el extremo de la cara por la que
 '     entra el cable (justo donde acaba la esquina) y termina en el extremo de la cara de salida;
 '     fuera de ese tramo la guía sigue recta por la tangente (el cable entra y sale recto).
 '   - La guía es el eje del cable (a FONDO_C + radio de ranura de la pared) con pendiente
@@ -28,7 +31,7 @@ Pi = 4 * Atn(1)
 CARAS = Array("+X", "+Y", "-X", "-Y")
 
 ' ---------------------------------- PARÁMETROS --------------------------------------------
-Dim ANCHO_INT, FONDO_INT, PARED, RADIO_EXT, ALTURA
+Dim FORMA, ANCHO_INT, FONDO_INT, DIAM_INT, DIAM_INT_Y, LADOS, ENTRECARAS_INT, VERTICES, PARED, RADIO_EXT, ALTURA
 Dim DIAM_CABLE, HOLGURA, FONDO_C, ANGULO_C, LAND_MIN
 Dim COTA_CALCULADA, EXTREMOS, MARGEN_INF, MARGEN_SUP, SEP_DEV
 Dim BRIDA_ANCHO, BRIDA_ESPESOR, BRIDA_HOLGURA, BRIDA_DIST
@@ -40,10 +43,16 @@ Dim DV_N(), DV_SENT(), DV_CI(), DV_CF(), DV_D(), DV_PASO(), DV_SEP(), DV_BRI(), 
 
 Sub Parametros()
     ' --- Núcleo / pared (mm)
-    ANCHO_INT = 79.2        ' dimensión interior libre en X
-    FONDO_INT = 46.5        ' dimensión interior libre en Y
+    FORMA = "rectangular"   ' "rectangular", "redondo" o "poligonal"
+    ANCHO_INT = 79.2        ' rectangular: dimensión interior libre en X
+    FONDO_INT = 46.5        ' rectangular: dimensión interior libre en Y
+    DIAM_INT = 50.0         ' redondo: diámetro interior (en X)
+    DIAM_INT_Y = 0.0        ' redondo: diámetro interior en Y (0 = circular, otro = elíptico)
+    LADOS = 6               ' poligonal regular: número de lados (la cara 1 mira a +X)
+    ENTRECARAS_INT = 50.0   ' poligonal regular: distancia interior entre caras opuestas
+    VERTICES = ""           ' poligonal irregular: "x1 y1; x2 y2; ..." vértices interiores (convexo), "" = regular
     PARED = 1.0             ' grosor de pared
-    RADIO_EXT = 4.0         ' radio de acuerdo de la cara exterior de la pared
+    RADIO_EXT = 4.0         ' radio de acuerdo de la cara exterior (rectangular y poligonal)
     ALTURA = 90.0           ' altura total
     ' --- Cable / perfil C
     DIAM_CABLE = 4.6
@@ -62,17 +71,17 @@ Sub Parametros()
     BRIDA_ESPESOR = 1.1     ' espesor de la brida (alto de la ranura)
     BRIDA_HOLGURA = 0.2     ' holgura por lado
     BRIDA_DIST = 1.0        ' distancia desde el extremo de la cara (entrada del cable) a la ranura
-    ' --- Pestañas horizontales (desplazamiento del rectángulo exterior de la pared)
+    ' --- Pestañas horizontales (desplazamiento del contorno exterior de la pared)
     PESTANA_INF = False
     PESTANA_SUP = False
     PESTANA_ENTRE = False   ' una pestaña centrada en cada hueco entre devanados
     PESTANA_VUELO = 4.0     ' cuánto sobresale de la cara exterior de la pared
     PESTANA_ESP = 1.0       ' espesor
     ' --- Nervios interiores: tocan el núcleo y fijan el carrete
-    NERVIOS = 0             ' nervios por cara (0 = ninguno), repartidos a lo largo de la cara
+    NERVIOS = 0             ' nervios por cara (0 = ninguno); en los redondos, en total
     NERVIO_ANCHO = 2.0
-    NUCLEO_ANCHO = 0.0      ' núcleo en X (0 = el mayor que cabe con esquinas vivas)
-    NUCLEO_FONDO = 0.0      ' núcleo en Y (0 = el mayor que cabe)
+    NUCLEO_ANCHO = 0.0      ' núcleo en X, su diámetro o entre caras (0 = el mayor que cabe)
+    NUCLEO_FONDO = 0.0      ' núcleo en Y, solo rectangular (0 = el mayor que cabe)
     NERVIO_HOLGURA = 0.1    ' holgura nervio-núcleo (negativa = apriete)
     NERVIO_CHAFLAN = 0.5    ' chaflán de entrada a 45° arriba y abajo
     ' --- Salida
@@ -81,7 +90,7 @@ Sub Parametros()
 
     ' --- Devanados (de abajo arriba)
     '      Dev indice, vueltas, sentido ("D" dextro / "I" levo),
-    '          cara de entrada ("+X", "+Y", "-X", "-Y"),
+    '          cara de entrada ("+X", "+Y", "-X", "-Y"; en los poligonales "1", "2"...),
     '          cara de salida ("auto" = la que deja las vueltas más próximas a las pedidas),
     '          diam. cable (0 = global), paso (0 = automático; no se usa si COTA_CALCULADA = "paso"),
     '          sep. al siguiente (-1 = global), bridas inicio, bridas fin
@@ -131,38 +140,347 @@ Sub Aviso(t)
 End Sub
 
 ' ---------------------------------- CONTORNO -----------------------------------------------
-' Rectángulo redondeado de semiejes CA, CB, radio CR, recorrido antihorario, s = 0 en (CA, 0)
-Dim CA, CB, CR, CL, NPK, NESQ
-Dim PK_T(8), PK_S0(8), PK_LEN(8), PK_X(8), PK_Y(8), PK_TX(8), PK_TY(8), PK_NX(8), PK_NY(8), PK_PHI(8), PK_E(8)
-Dim ESQ_X(3), ESQ_Y(3)
+' Contorno convexo cerrado, recorrido en sentido antihorario: arcos de circunferencia (AR_*)
+' unidos por rectas tangentes. El arco k gira la normal exterior de AR_P0(k) a AR_P0(k) + AR_B(k);
+' AR_R(k) = 0 es un vértice vivo. La recta que precede al arco k es la cara CARA_LAB(k) y s = 0 en
+' el punto medio de la cara 0. Rectangular y poligonal: un arco por vértice; redondo: 4 arcos
+' (círculo) o 4 x ARCOS_CUADRANTE (elipse), y las "caras" +X, +Y, -X, -Y son los puntos de normal
+' 0, 90, 180 y 270 grados.
+Const ARCOS_CUADRANTE = 6
+Dim NARC, AR_CX(), AR_CY(), AR_R(), AR_P0(), AR_B()
+Dim NCARA, CARA_LAB(), TR_A(), TR_B(), CARA_ANG(), REDONDO
+Dim CL, NPK, R_MIN, R_MAX, L_INT
+Dim PK_T(), PK_S0(), PK_LEN(), PK_X(), PK_Y(), PK_TX(), PK_TY(), PK_NX(), PK_NY(), PK_PHI(), PK_R(), PK_E()
+Dim NQ, QX(), QY()
 
-Sub AddPieza(tipo, ln, x, y, tx, ty, nx, ny, phi)
-    If tipo = "L" And ln <= 0.000000001 Then Exit Sub
-    PK_T(NPK) = tipo: PK_LEN(NPK) = ln: PK_S0(NPK) = CL
-    PK_X(NPK) = x: PK_Y(NPK) = y: PK_TX(NPK) = tx: PK_TY(NPK) = ty
-    PK_NX(NPK) = nx: PK_NY(NPK) = ny: PK_PHI(NPK) = phi
-    If tipo = "A" Then
-        PK_E(NPK) = NESQ: ESQ_X(NESQ) = x: ESQ_Y(NESQ) = y
-        NESQ = NESQ + 1
+Function Atan2(y, x)
+    If x > 0 Then
+        Atan2 = Atn(y / x)
+    ElseIf x < 0 Then
+        If y >= 0 Then Atan2 = Atn(y / x) + Pi Else Atan2 = Atn(y / x) - Pi
+    ElseIf y > 0 Then
+        Atan2 = Pi / 2
+    ElseIf y < 0 Then
+        Atan2 = -Pi / 2
+    Else
+        Atan2 = 0
     End If
-    CL = CL + ln
-    NPK = NPK + 1
+End Function
+
+Sub AddArco(cx, cy, r, p0, b)
+    ReDim Preserve AR_CX(NARC)
+    ReDim Preserve AR_CY(NARC)
+    ReDim Preserve AR_R(NARC)
+    ReDim Preserve AR_P0(NARC)
+    ReDim Preserve AR_B(NARC)
+    AR_CX(NARC) = cx: AR_CY(NARC) = cy: AR_R(NARC) = r: AR_P0(NARC) = p0: AR_B(NARC) = b
+    NARC = NARC + 1
 End Sub
 
-Sub InitContorno(a, b, r)
-    Dim ax, by, q
-    CA = a: CB = b: CR = r: CL = 0: NPK = 0: NESQ = 0
-    ax = a - r: by = b - r: q = 0.5 * Pi * r
-    AddPieza "L", by, a, 0, 0, 1, 1, 0, 0
-    AddPieza "A", q, ax, by, 0, 0, 0, 0, 0
-    AddPieza "L", 2 * ax, ax, b, -1, 0, 0, 1, 0
-    AddPieza "A", q, -ax, by, 0, 0, 0, 0, 0.5 * Pi
-    AddPieza "L", 2 * by, -a, by, 0, -1, -1, 0, 0
-    AddPieza "A", q, -ax, -by, 0, 0, 0, 0, Pi
-    AddPieza "L", 2 * ax, -ax, -b, 1, 0, 0, -1, 0
-    AddPieza "A", q, ax, -by, 0, 0, 0, 0, 1.5 * Pi
-    AddPieza "L", by, a, -by, 0, 1, 1, 0, 0
+' normal exterior de la cara k del polígono interior Q (del vértice k al k + 1)
+Sub NormalCara(k, nx, ny)
+    Dim ex, ey, ln, k1
+    k1 = (k + 1) Mod NQ
+    ex = QX(k1) - QX(k): ey = QY(k1) - QY(k)
+    ln = Sqr(ex * ex + ey * ey)
+    nx = ey / ln: ny = -ex / ln
 End Sub
+
+' vértice k del polígono Q desplazado d hacia fuera
+Sub VerticeDesp(k, d, x, y)
+    Dim nax, nay, nbx, nby, den
+    NormalCara (k - 1 + NQ) Mod NQ, nax, nay
+    NormalCara k, nbx, nby
+    den = 1 + nax * nbx + nay * nby
+    x = QX(k) + d * (nax + nbx) / den: y = QY(k) + d * (nay + nby) / den
+End Sub
+
+' arcos de la cara exterior: Q desplazado 'pared' con radio de acuerdo r en cada vértice
+' (centros = Q desplazado pared - r); empieza por el vértice 2 (el arco 0 va tras la cara 1)
+Sub ArcosPoligono(pared, r)
+    Dim j, k, nax, nay, nbx, nby, p0, beta, f
+    NARC = 0
+    For j = 1 To NQ
+        k = j Mod NQ
+        NormalCara (k - 1 + NQ) Mod NQ, nax, nay
+        NormalCara k, nbx, nby
+        p0 = Atan2(nay, nax)
+        beta = FMod(Atan2(nby, nbx) - p0, 2 * Pi)
+        f = (pared - r) / (1 + nax * nbx + nay * nby)
+        AddArco QX(k) + f * (nax + nbx), QY(k) + f * (nay + nby), r, p0, beta
+    Next
+End Sub
+
+' arcos de la cara exterior de un redondo de diámetros interiores dx, dy (0 = circular). Elipse:
+' ARCOS_CUADRANTE arcos tangentes por cuadrante con los radios de curvatura de la elipse en el
+' centro de cada tramo, corregidos para pasar por (a, 0) y (0, b). False si sale algún radio <= 0
+Function ArcosRedondo(dx, dy, pared)
+    Dim a, b, k, j, q, th(), rho(), dc(), ds(), rr(), cx(), cy(), tm, tt, g11, g12, g22, s1, s2, r1, r2
+    Dim det, l1, l2, px, py, db
+    a = dx / 2
+    If dy > 0 Then b = dy / 2 Else b = a
+    NARC = 0
+    ArcosRedondo = True
+    If Abs(a - b) < 0.000000001 Then
+        For q = 0 To 3
+            AddArco 0, 0, a + pared, 0.5 * Pi * q, 0.5 * Pi
+        Next
+        Exit Function
+    End If
+    k = ARCOS_CUADRANTE
+    ReDim th(k), rho(k - 1), dc(k - 1), ds(k - 1), rr(k - 1), cx(k - 1), cy(k - 1)
+    For j = 0 To k
+        th(j) = 0.5 * Pi * j / k
+    Next
+    g11 = 0: g12 = 0: g22 = 0: s1 = 0: s2 = 0
+    For j = 0 To k - 1
+        tm = 0.5 * (th(j) + th(j + 1))
+        tt = Atan2(b * Sin(tm), a * Cos(tm))
+        rho(j) = (a * a * Sin(tt) ^ 2 + b * b * Cos(tt) ^ 2) ^ 1.5 / (a * b)
+        dc(j) = Cos(th(j + 1)) - Cos(th(j))
+        ds(j) = Sin(th(j + 1)) - Sin(th(j))
+        g11 = g11 + dc(j) * dc(j): g12 = g12 + dc(j) * ds(j): g22 = g22 + ds(j) * ds(j)
+        s1 = s1 + rho(j) * dc(j): s2 = s2 + rho(j) * ds(j)
+    Next
+    r1 = -a - s1: r2 = b - s2
+    det = g11 * g22 - g12 * g12
+    l1 = (r1 * g22 - r2 * g12) / det
+    l2 = (g11 * r2 - g12 * r1) / det
+    For j = 0 To k - 1
+        rr(j) = rho(j) + l1 * dc(j) + l2 * ds(j)
+        If rr(j) <= 0.000001 Then
+            ArcosRedondo = False
+            Exit Function
+        End If
+    Next
+    px = a: py = 0
+    For j = 0 To k - 1
+        cx(j) = px - rr(j) * Cos(th(j)): cy(j) = py - rr(j) * Sin(th(j))
+        px = cx(j) + rr(j) * Cos(th(j + 1)): py = cy(j) + rr(j) * Sin(th(j + 1))
+    Next
+    db = 0.5 * Pi / k
+    For j = 0 To k - 1
+        AddArco cx(j), cy(j), rr(j) + pared, th(j), db
+    Next
+    For j = k - 1 To 0 Step -1
+        AddArco -cx(j), cy(j), rr(j) + pared, Pi - th(j) - db, db
+    Next
+    For j = 0 To k - 1
+        AddArco -cx(j), -cy(j), rr(j) + pared, Pi + th(j), db
+    Next
+    For j = k - 1 To 0 Step -1
+        AddArco cx(j), -cy(j), rr(j) + pared, 2 * Pi - th(j) - db, db
+    Next
+End Function
+
+' número escrito con punto decimal (independiente de la configuración regional)
+Function NumTxt(w)
+    NumTxt = CDbl(Replace(w, ".", Mid(CStr(0.5), 2, 1)))
+End Function
+
+' lee VERTICES ("x1 y1; x2 y2; ...") en QX, QY, NQ y los ordena en sentido antihorario sin
+' mover el vértice 1. False si el formato no es válido
+Function LeerVertices()
+    Dim re, trozos, tr, toks, w, k, area, tx(), ty()
+    LeerVertices = False
+    Set re = New RegExp
+    re.Pattern = "^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$"
+    trozos = Split(Replace(Replace(VERTICES, vbCr, ";"), vbLf, ";"), ";")
+    NQ = 0
+    ReDim QX(UBound(trozos) + 1), QY(UBound(trozos) + 1)
+    For Each tr In trozos
+        tr = Trim(Replace(Replace(tr, ",", " "), vbTab, " "))
+        If tr <> "" Then
+            Do While InStr(tr, "  ") > 0
+                tr = Replace(tr, "  ", " ")
+            Loop
+            toks = Split(tr, " ")
+            If UBound(toks) <> 1 Then Exit Function
+            For Each w In toks
+                If Not re.Test(w) Then Exit Function
+            Next
+            QX(NQ) = NumTxt(toks(0)): QY(NQ) = NumTxt(toks(1)): NQ = NQ + 1
+        End If
+    Next
+    If NQ >= 3 Then
+        area = 0
+        For k = 0 To NQ - 1
+            area = area + (QX(k) * QY((k + 1) Mod NQ) - QX((k + 1) Mod NQ) * QY(k))
+        Next
+        If area < 0 Then
+            ReDim tx(NQ - 1), ty(NQ - 1)
+            For k = 0 To NQ - 1
+                tx(k) = QX(k): ty(k) = QY(k)
+            Next
+            For k = 1 To NQ - 1
+                QX(k) = tx(NQ - k): QY(k) = ty(NQ - k)
+            Next
+        End If
+    End If
+    LeerVertices = True
+End Function
+
+' arcos del contorno exterior según FORMA -> "" o el error
+Function Geometria()
+    Dim f, r, a, b, k, km, k1, x0, y0, x1, y1, x2, y2, vax, vay, vbx, vby, rc
+    f = LCase(FORMA)
+    REDONDO = False: NQ = 0: NARC = 0
+    Geometria = ""
+    If f <> "rectangular" And f <> "redondo" And f <> "poligonal" Then
+        Geometria = "Forma '" & FORMA & "' no válida (rectangular, redondo o poligonal)."
+    ElseIf PARED <= 0 Then
+        Geometria = "El grosor de pared debe ser > 0."
+    ElseIf f = "redondo" Then
+        REDONDO = True
+        If DIAM_INT <= 0 Or DIAM_INT_Y < 0 Then
+            Geometria = "El diámetro interior debe ser > 0."
+        ElseIf Not ArcosRedondo(DIAM_INT, DIAM_INT_Y, PARED) Then
+            Geometria = "La elipse es demasiado alargada."
+        End If
+    ElseIf RADIO_EXT <= 0 Then
+        Geometria = "El radio de acuerdo exterior debe ser > 0."
+    ElseIf f = "rectangular" Then
+        a = ANCHO_INT / 2: b = FONDO_INT / 2
+        If a <= 0 Or b <= 0 Then
+            Geometria = "Las dimensiones interiores deben ser > 0."
+        ElseIf RADIO_EXT > MinD(a, b) + PARED Then
+            Geometria = "El radio de acuerdo es mayor que el semieje menor exterior."
+        Else
+            NQ = 4
+            ReDim QX(3), QY(3)
+            QX(0) = a: QY(0) = -b: QX(1) = a: QY(1) = b: QX(2) = -a: QY(2) = b: QX(3) = -a: QY(3) = -b
+            ArcosPoligono PARED, RADIO_EXT
+        End If
+    Else
+        If Trim(VERTICES) <> "" Then
+            If Not LeerVertices() Then
+                Geometria = "Vértices del polígono no válidos (formato 'x1 y1; x2 y2; ...')."
+            ElseIf NQ < 3 Then
+                Geometria = "El polígono necesita al menos 3 vértices."
+            End If
+        ElseIf LADOS < 3 Or ENTRECARAS_INT <= 0 Then
+            Geometria = "El polígono regular necesita al menos 3 lados y una medida entre caras > 0."
+        Else
+            NQ = LADOS
+            ReDim QX(NQ - 1), QY(NQ - 1)
+            rc = 0.5 * ENTRECARAS_INT / Cos(Pi / NQ)
+            For k = 0 To NQ - 1
+                QX(k) = rc * Cos(2 * Pi * k / NQ - Pi / NQ): QY(k) = rc * Sin(2 * Pi * k / NQ - Pi / NQ)
+            Next
+        End If
+        If Geometria = "" Then
+            For k = 0 To NQ - 1
+                km = (k - 1 + NQ) Mod NQ: k1 = (k + 1) Mod NQ
+                x0 = QX(km): y0 = QY(km): x1 = QX(k): y1 = QY(k): x2 = QX(k1): y2 = QY(k1)
+                If Sqr((x1 - x0) ^ 2 + (y1 - y0) ^ 2) < 0.000001 Then
+                    Geometria = "El polígono tiene vértices repetidos."
+                    Exit Function
+                End If
+                If (x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1) <= 0.000000001 Then
+                    Geometria = "El polígono debe ser convexo."
+                    Exit Function
+                End If
+            Next
+            ArcosPoligono PARED, RADIO_EXT
+            ' el radio cabe si en cada cara exterior no se cruzan las dos tangencias
+            For k = 0 To NQ - 1
+                k1 = (k + 1) Mod NQ
+                VerticeDesp k, PARED, vax, vay
+                VerticeDesp k1, PARED, vbx, vby
+                If RADIO_EXT * Tan(AR_B((k - 1 + NQ) Mod NQ) / 2) + RADIO_EXT * Tan(AR_B((k1 - 1 + NQ) Mod NQ) / 2) > _
+                   Sqr((vbx - vax) ^ 2 + (vby - vay) ^ 2) + 0.000000001 Then
+                    Geometria = "El radio de acuerdo no cabe en las caras del polígono."
+                    Exit Function
+                End If
+            Next
+        End If
+    End If
+End Function
+
+Function Recta(xa, ya, xb, yb)
+    Dim ln, tx, ty
+    ln = Sqr((xb - xa) ^ 2 + (yb - ya) ^ 2)
+    If ln > 0.000000001 Then
+        tx = (xb - xa) / ln: ty = (yb - ya) / ln
+        PK_T(NPK) = "L": PK_S0(NPK) = CL: PK_LEN(NPK) = ln: PK_X(NPK) = xa: PK_Y(NPK) = ya
+        PK_TX(NPK) = tx: PK_TY(NPK) = ty: PK_NX(NPK) = ty: PK_NY(NPK) = -tx
+        CL = CL + ln
+        NPK = NPK + 1
+    End If
+    Recta = ln
+End Function
+
+' piezas (rectas y arcos) del contorno de AR_*, longitud CL, caras y sus tramos
+Sub InitContorno()
+    Dim k, n, ix(), iy(), fx(), fy(), mx, my, l0, ln, sa
+    n = NARC
+    ReDim ix(n - 1), iy(n - 1), fx(n - 1), fy(n - 1)
+    For k = 0 To n - 1
+        ix(k) = AR_CX(k) + AR_R(k) * Cos(AR_P0(k)): iy(k) = AR_CY(k) + AR_R(k) * Sin(AR_P0(k))
+        fx(k) = AR_CX(k) + AR_R(k) * Cos(AR_P0(k) + AR_B(k)): fy(k) = AR_CY(k) + AR_R(k) * Sin(AR_P0(k) + AR_B(k))
+    Next
+    ReDim PK_T(2 * n + 1), PK_S0(2 * n + 1), PK_LEN(2 * n + 1), PK_X(2 * n + 1), PK_Y(2 * n + 1), PK_TX(2 * n + 1)
+    ReDim PK_TY(2 * n + 1), PK_NX(2 * n + 1), PK_NY(2 * n + 1), PK_PHI(2 * n + 1), PK_R(2 * n + 1), PK_E(2 * n + 1)
+    ReDim TR_A(n - 1), TR_B(n - 1), CARA_ANG(n - 1), CARA_LAB(n - 1)
+    CL = 0: NPK = 0
+    mx = 0.5 * (fx(n - 1) + ix(0)): my = 0.5 * (fy(n - 1) + iy(0))
+    l0 = Recta(mx, my, ix(0), iy(0))
+    TR_A(0) = -l0: TR_B(0) = l0
+    For k = 0 To n - 1
+        ln = AR_R(k) * AR_B(k)
+        If ln > 0.000000000001 Then
+            PK_T(NPK) = "A": PK_S0(NPK) = CL: PK_LEN(NPK) = ln: PK_X(NPK) = AR_CX(k): PK_Y(NPK) = AR_CY(k)
+            PK_PHI(NPK) = AR_P0(k): PK_R(NPK) = AR_R(k): PK_E(NPK) = k
+            CL = CL + ln
+            NPK = NPK + 1
+        End If
+        If k < n - 1 Then
+            sa = CL
+            Recta fx(k), fy(k), ix(k + 1), iy(k + 1)
+            TR_A(k + 1) = sa: TR_B(k + 1) = CL
+        End If
+    Next
+    Recta fx(n - 1), fy(n - 1), mx, my
+    R_MIN = 0: R_MAX = 0
+    For k = 0 To n - 1
+        If AR_R(k) > 0 Then
+            If R_MIN = 0 Or AR_R(k) < R_MIN Then R_MIN = AR_R(k)
+            If AR_R(k) > R_MAX Then R_MAX = AR_R(k)
+        End If
+    Next
+    If REDONDO Then
+        NCARA = 4
+        For k = 0 To 3
+            CARA_LAB(k) = CARAS(k)
+            TR_A(k) = SDeNormal(0.5 * Pi * k): TR_B(k) = TR_A(k)
+        Next
+        L_INT = 0
+        For k = 0 To n - 1
+            L_INT = L_INT + (AR_R(k) - PARED) * AR_B(k)
+        Next
+    Else
+        NCARA = n
+        For k = 0 To n - 1
+            If LCase(FORMA) = "rectangular" Then CARA_LAB(k) = CARAS(k) Else CARA_LAB(k) = CStr(k + 1)
+            CARA_ANG(k) = AR_P0(k)
+        Next
+    End If
+End Sub
+
+' s del punto de normal exterior theta (redondos)
+Function SDeNormal(theta)
+    Dim k, d
+    SDeNormal = 0
+    For k = 0 To NPK - 1
+        If PK_T(k) = "A" Then
+            d = FMod(theta - PK_PHI(k), 2 * Pi)
+            If d <= PK_LEN(k) / PK_R(k) + 0.000000000001 Then
+                SDeNormal = PK_S0(k) + d * PK_R(k)
+                Exit Function
+            End If
+        End If
+    Next
+End Function
 
 Function IdxPieza(s)
     Dim k, sm
@@ -185,53 +503,100 @@ Sub EvalC(s, px, py, nx, ny, tx, ty)
         px = PK_X(k) + ds * PK_TX(k): py = PK_Y(k) + ds * PK_TY(k)
         nx = PK_NX(k): ny = PK_NY(k): tx = PK_TX(k): ty = PK_TY(k)
     Else
-        phi = PK_PHI(k) + ds / CR
+        phi = PK_PHI(k) + ds / PK_R(k)
         nx = Cos(phi): ny = Sin(phi): tx = -ny: ty = nx
-        px = PK_X(k) + CR * nx: py = PK_Y(k) + CR * ny
+        px = PK_X(k) + PK_R(k) * nx: py = PK_Y(k) + PK_R(k) * ny
     End If
 End Sub
+
+' punto y normal de la cara interior de un redondo a la distancia s (sobre ella) del punto de normal 0
+Sub EvalInterior(s, px, py, nx, ny)
+    Dim k, r, ln, acc, phi
+    acc = 0
+    For k = 0 To NARC - 1
+        r = AR_R(k) - PARED
+        ln = r * AR_B(k)
+        If s < acc + ln Or k = NARC - 1 Then
+            phi = AR_P0(k) + (s - acc) / r
+            nx = Cos(phi): ny = Sin(phi)
+            px = AR_CX(k) + r * nx: py = AR_CY(k) + r * ny
+            Exit Sub
+        End If
+        acc = acc + ln
+    Next
+End Sub
+
+Function AnguloNormal(s)
+    Dim px, py, nx, ny, tx, ty
+    EvalC s, px, py, nx, ny, tx, ty
+    AnguloNormal = FMod(Atan2(ny, nx) * 180 / Pi, 360)
+End Function
 
 Function IdxCara(c)
     Dim k
     IdxCara = -1
-    For k = 0 To 3
-        If c = CARAS(k) Then IdxCara = k
+    For k = 0 To NCARA - 1
+        If c = CARA_LAB(k) Then IdxCara = k
     Next
 End Function
 
-' tramo recto de una cara en s (sentido antihorario); sa < 0 en la cara +X
+' etiqueta de cara; en los poligonales "+X", "+Y", "-X", "-Y" = la cara de normal más próxima
+Function ResolverCara(c)
+    Dim k, th, cs, best, hay
+    ResolverCara = ""
+    If IdxCara(c) >= 0 Then
+        ResolverCara = c
+        Exit Function
+    End If
+    If REDONDO Then Exit Function
+    hay = False
+    For k = 0 To 3
+        If c = CARAS(k) Then
+            th = 0.5 * Pi * k: hay = True
+        End If
+    Next
+    If Not hay Then Exit Function
+    best = -2
+    For k = 0 To NCARA - 1
+        cs = Cos(CARA_ANG(k) - th)
+        If cs > best + 0.000000001 Then
+            best = cs: ResolverCara = CARA_LAB(k)
+        End If
+    Next
+End Function
+
+' tramo recto de una cara en s (sentido antihorario); sa < 0 en la cara 1 (+X en el rectángulo)
 Sub TramoCara(c, sa, sb)
-    Dim ax, by, q
-    ax = CA - CR: by = CB - CR: q = 0.5 * Pi * CR
-    Select Case IdxCara(c)
-        Case 0
-            sa = -by: sb = sa + 2 * by
-        Case 1
-            sa = by + q: sb = sa + 2 * ax
-        Case 2
-            sa = by + 2 * q + 2 * ax: sb = sa + 2 * by
-        Case Else
-            sa = 3 * by + 3 * q + 2 * ax: sb = sa + 2 * ax
-    End Select
+    Dim k
+    k = IdxCara(c)
+    sa = TR_A(k): sb = TR_B(k)
 End Sub
 
 ' recorrido sN hasta el extremo (en el sentido de avance) de la cara de salida más próximo a
-' 'vueltas' vueltas (y al menos una vuelta). caraFin = "auto" prueba las cuatro caras.
+' 'vueltas' vueltas (y al menos una vuelta). caraFin = "auto" prueba todas; en los redondos
+' "auto" da las vueltas exactas.
 Sub FinDevanado(s0, dirn, vueltas, caraFin, sN, cf)
-    Dim k, fa, fb, base, kk, j, cand, hay
+    Dim k, fa, fb, base, kk, j, cand, hay, cr
+    If REDONDO And caraFin = "auto" Then
+        sN = MaxD(vueltas, 1) * CL
+        cf = FormatNumber(AnguloNormal(s0 + dirn * sN), 0, -1, 0, 0) & "°"
+        Exit Sub
+    End If
+    cr = ""
+    If caraFin <> "auto" Then cr = ResolverCara(caraFin)
     hay = False
-    For k = 0 To 3
-        If caraFin = "auto" Or caraFin = CARAS(k) Then
-            TramoCara CARAS(k), fa, fb
+    For k = 0 To NCARA - 1
+        If caraFin = "auto" Or CARA_LAB(k) = cr Then
+            TramoCara CARA_LAB(k), fa, fb
             If dirn > 0 Then base = FMod(fb - s0, CL) Else base = FMod(s0 - fa, CL)
             kk = Round((vueltas * CL - base) / CL)
             j = -Int(-((CL * (1 - 0.000000001) - base) / CL))
             If j > kk Then kk = j
             cand = base + kk * CL
             If Not hay Then
-                sN = cand: cf = CARAS(k): hay = True
+                sN = cand: cf = CARA_LAB(k): hay = True
             ElseIf Abs(cand - vueltas * CL) < Abs(sN - vueltas * CL) - 0.000000001 Then
-                sN = cand: cf = CARAS(k)
+                sN = cand: cf = CARA_LAB(k)
             End If
         End If
     Next
@@ -242,7 +607,7 @@ Dim W_D(), W_RG(), W_UC(), W_F(), W_P(), W_S0(), W_SN(), W_Z0(), W_Z1(), W_EI(),
 Dim W_NP(), W_CI(), W_CF()
 Dim EPS_B, R_INT, W_VENT, H_VENT, ERRORES, AVISOS, E_INF, E_SUP
 Dim NPEST, P_ZA(), P_ZB(), NVENT, V_S(), V_Z()
-Dim N_NERV, NV_NX(), NV_NY(), NV_T(), NV_H(), NV_CH(), NUC_W, NUC_D
+Dim N_NERV, NV_CARA(), NV_PX(), NV_PY(), NV_NX(), NV_NY(), NV_H(), NV_CH(), NV_HUECO(), NUC_W, NUC_D
 
 ' semilado máximo del núcleo en la otra dirección para un semilado m (esquinas vivas)
 Function OtroLado(m, am, bo)
@@ -279,20 +644,21 @@ End Sub
 
 Function Calcular()
     Dim i, h, disp, nsum, ocup, land, z, sepi, d, sa, sb, sN, cf, zm, off, tipo, sg, s, zc, zv, sgn, ok, j, nom
-    Dim cota, sepTot, pila, libre, cabe, eje, hueco, lf, hn, ch, k, fnx, fny, px, py, nx, ny, tx, ty, tv, nom_eje
+    Dim cota, sepTot, pila, libre, k, px, py, nx, ny, tx, ty, msg, ci, nmax
     ERRORES = "": AVISOS = ""
     ReDim W_D(NDEV - 1), W_RG(NDEV - 1), W_UC(NDEV - 1), W_F(NDEV - 1), W_P(NDEV - 1), W_S0(NDEV - 1), W_SN(NDEV - 1)
     ReDim W_Z0(NDEV - 1), W_Z1(NDEV - 1), W_EI(NDEV - 1), W_ES(NDEV - 1), W_DIR(NDEV - 1), W_N(NDEV - 1)
     ReDim W_NP(NDEV - 1), W_CI(NDEV - 1), W_CF(NDEV - 1)
     NPEST = 0: NVENT = 0
-    If RADIO_EXT <= 0 Or RADIO_EXT > MinD(ANCHO_INT / 2 + PARED, FONDO_INT / 2 + PARED) Then
-        ERRORES = ERRORES & "Radio de acuerdo fuera de rango." & vbCrLf
+    msg = Geometria()
+    If msg <> "" Then
+        ERRORES = msg & vbCrLf
         Calcular = False
         Exit Function
     End If
-    InitContorno ANCHO_INT / 2 + PARED, FONDO_INT / 2 + PARED, RADIO_EXT
-    R_INT = MaxD(RADIO_EXT - PARED, 0)
-    EPS_B = MinD(0.3, MinD(0.5 * PARED, 0.5 * RADIO_EXT))
+    InitContorno
+    If REDONDO Then R_INT = R_MIN - PARED Else R_INT = MaxD(RADIO_EXT - PARED, 0)
+    EPS_B = MinD(0.3, MinD(0.5 * PARED, 0.5 * R_MIN))
     If PESTANA_INF Or PESTANA_SUP Or PESTANA_ENTRE Then
         If PESTANA_ESP <= 0 Or PESTANA_VUELO <= 0 Then ERRORES = ERRORES & "Las pestañas necesitan espesor y vuelo > 0." & vbCrLf
     End If
@@ -312,8 +678,8 @@ Function Calcular()
         W_F(i) = W_UC(i) + W_RG(i) * h
         If UCase(Left(DV_SENT(i), 1)) = "D" Then W_DIR(i) = 1 Else W_DIR(i) = -1
         If DV_N(i) < 1 Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": vueltas >= 1." & vbCrLf
-        If IdxCara(DV_CI(i)) < 0 Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": cara de entrada no válida." & vbCrLf
-        If DV_CF(i) <> "auto" And IdxCara(DV_CF(i)) < 0 Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": cara de salida no válida." & vbCrLf
+        If ResolverCara(DV_CI(i)) = "" Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": cara de entrada no válida." & vbCrLf
+        If DV_CF(i) <> "auto" And ResolverCara(DV_CF(i)) = "" Then ERRORES = ERRORES & "Devanado " & (i + 1) & ": cara de salida no válida." & vbCrLf
     Next
     If ERRORES <> "" Then
         Calcular = False
@@ -321,10 +687,11 @@ Function Calcular()
     End If
     ' inicio en el extremo de la cara de entrada, fin en el extremo de la de salida
     For i = 0 To NDEV - 1
-        TramoCara DV_CI(i), sa, sb
+        ci = ResolverCara(DV_CI(i))
+        TramoCara ci, sa, sb
         If W_DIR(i) > 0 Then W_S0(i) = sa Else W_S0(i) = sb
         FinDevanado W_S0(i), W_DIR(i), DV_N(i), DV_CF(i), sN, cf
-        W_SN(i) = sN: W_CF(i) = cf: W_CI(i) = DV_CI(i)
+        W_SN(i) = sN: W_CF(i) = cf: W_CI(i) = ci
         W_N(i) = sN / CL: W_NP(i) = DV_N(i)
     Next
     ' pasos y cadena de cotas en altura:
@@ -445,66 +812,33 @@ Function Calcular()
         End If
     Next
 
-    ' nervios interiores: n por cara plana interior, repartidos, desde la pared hasta el núcleo
-    ' menos la holgura. NV_NX/NV_NY = normal exterior de la cara, NV_T = posición a lo largo de
-    ' la tangente (-ny, nx), NV_H = cuánto sobresale, NV_CH = chaflán
+    ' nervios interiores, desde la pared hasta el núcleo menos la holgura
+    nmax = (NQ + 4) * MaxD(NERVIOS, 1) + 4
+    ReDim NV_CARA(nmax), NV_PX(nmax), NV_PY(nmax), NV_NX(nmax), NV_NY(nmax), NV_H(nmax), NV_CH(nmax), NV_HUECO(nmax)
     N_NERV = 0
-    ReDim NV_NX(4 * MaxD(NERVIOS, 1)), NV_NY(4 * MaxD(NERVIOS, 1)), NV_T(4 * MaxD(NERVIOS, 1))
-    ReDim NV_H(4 * MaxD(NERVIOS, 1)), NV_CH(4 * MaxD(NERVIOS, 1))
-    NucleoUsado NUC_W, NUC_D, cabe
-    If (NUCLEO_ANCHO > 0 Or NUCLEO_FONDO > 0) And Not cabe Then
-        ERRORES = ERRORES & "El núcleo " & Fmt(NUC_W) & " x " & Fmt(NUC_D) & " mm no cabe en el interior." & vbCrLf
-    End If
     If NERVIOS < 0 Then
         ERRORES = ERRORES & "El número de nervios por cara no puede ser negativo." & vbCrLf
     ElseIf NERVIOS > 0 And NERVIO_ANCHO <= 0 Then
         ERRORES = ERRORES & "El ancho de los nervios debe ser > 0." & vbCrLf
-    ElseIf NERVIOS > 0 And cabe Then
-        For eje = 0 To 1
-            If eje = 0 Then
-                hueco = ANCHO_INT / 2 - NUC_W / 2: lf = 2 * (FONDO_INT / 2 - R_INT): nom_eje = "X"
-            Else
-                hueco = FONDO_INT / 2 - NUC_D / 2: lf = 2 * (ANCHO_INT / 2 - R_INT): nom_eje = "Y"
-            End If
-            hn = hueco - NERVIO_HOLGURA
-            If NERVIOS * NERVIO_ANCHO > lf + 0.000000001 Then
-                ERRORES = ERRORES & "Los nervios no caben en las caras ±" & nom_eje & "." & vbCrLf
-            ElseIf hn < 0.05 Then
-                Aviso "El núcleo ya llena el interior en " & nom_eje & ": sin nervios en las caras ±" & nom_eje & "."
-            Else
-                ' chaflán como mucho 0,8*h: su plano no debe pasar por la arista de la pared
-                ch = MinD(NERVIO_CHAFLAN, MinD(0.8 * hn, 0.45 * ALTURA))
-                If ch < 0.01 Then ch = 0
-                For Each sgn In Array(1, -1)
-                    If eje = 0 Then
-                        fnx = sgn: fny = 0
-                    Else
-                        fnx = 0: fny = sgn
-                    End If
-                    For k = 0 To NERVIOS - 1
-                        NV_NX(N_NERV) = fnx: NV_NY(N_NERV) = fny
-                        NV_T(N_NERV) = lf * ((k + 0.5) / NERVIOS - 0.5)
-                        NV_H(N_NERV) = hn: NV_CH(N_NERV) = ch
-                        ' la brida pasa por dentro, entre la pared y el núcleo
-                        For j = 0 To NVENT - 1
-                            EvalC V_S(j), px, py, nx, ny, tx, ty
-                            If nx * fnx + ny * fny >= 0.999 Then
-                                If hueco < BRIDA_ESPESOR Then Aviso "La brida no pasa por dentro en las caras ±" & nom_eje & " (hueco pared-núcleo " & Fmt(hueco) & " mm)."
-                                tv = -px * fny + py * fnx
-                                If Abs(tv - NV_T(N_NERV)) < 0.5 * (W_VENT + NERVIO_ANCHO) Then Aviso "Un nervio tapa el paso de una brida (caras ±" & nom_eje & ")."
-                            End If
-                        Next
-                        N_NERV = N_NERV + 1
-                    Next
-                Next
+    End If
+    CalcNervios
+    ' la brida pasa por dentro, entre la pared y el núcleo, de una ranura a la otra
+    For k = 0 To N_NERV - 1
+        For j = 0 To NVENT - 1
+            EvalC V_S(j), px, py, nx, ny, tx, ty
+            If REDONDO Or nx * NV_NX(k) + ny * NV_NY(k) >= 0.999 Then
+                If NV_HUECO(k) < BRIDA_ESPESOR Then Aviso "La brida no pasa por dentro en la cara " & NV_CARA(k) & " (hueco pared-núcleo " & Fmt(NV_HUECO(k)) & " mm)."
+                If Sqr((px - NV_PX(k) - PARED * NV_NX(k)) ^ 2 + (py - NV_PY(k) - PARED * NV_NY(k)) ^ 2) < 0.5 * (W_VENT + NERVIO_ANCHO) Then
+                    Aviso "Un nervio de la cara " & NV_CARA(k) & " tapa el paso de una brida."
+                End If
             End If
         Next
-    End If
+    Next
     Calcular = (ERRORES = "")
 End Function
 
 ' ---------------------------------- CATIA: OBJETOS GLOBALES --------------------------------
-Dim oDoc, oPart, HSF, SF, oBody, GSC, REFZ, EJES(3)
+Dim oDoc, oPart, HSF, SF, oBody, GSC, REFZ, EJES()
 
 Function Rf(obj)
     Set Rf = oPart.CreateReferenceFromObject(obj)
@@ -546,30 +880,178 @@ Sub Rect2D(f2d, x1, y1, x2, y2)
     Linea2D f2d, d, a, x1, y2, x1, y1
 End Sub
 
-' rectángulo redondeado centrado en el origen (semiejes a, b, radio r)
-Sub RectRed2D(f2d, a, b, r)
-    Dim ax, by, p1, p2, p3, p4, p5, p6, p7, p8
-    If r < 0.0001 Then
-        Rect2D f2d, -a, -b, a, b
-        Exit Sub
+Function Chaflan(hn)
+    ' chaflán como mucho 0,8*h: su plano no debe pasar por la arista de la pared
+    Chaflan = MinD(NERVIO_CHAFLAN, MinD(0.8 * hn, 0.45 * ALTURA))
+    If Chaflan < 0.01 Then Chaflan = 0
+End Function
+
+Sub AddNervio(cara, px, py, nx, ny, hn, ch, hueco)
+    NV_CARA(N_NERV) = cara: NV_PX(N_NERV) = px: NV_PY(N_NERV) = py: NV_NX(N_NERV) = nx: NV_NY(N_NERV) = ny
+    NV_H(N_NERV) = hn: NV_CH(N_NERV) = ch: NV_HUECO(N_NERV) = hueco
+    N_NERV = N_NERV + 1
+End Sub
+
+' núcleo y nervios interiores según la forma:
+'  rectangular: núcleo NUCLEO_ANCHO x NUCLEO_FONDO (0 = el mayor con esquinas vivas), NERVIOS por cara
+'  poligonal: núcleo = polígono interior reducido (NUCLEO_ANCHO entre caras), NERVIOS por cara
+'  redondo: núcleo circular de diámetro NUCLEO_ANCHO; NERVIOS en total repartidos por el contorno
+' NV_PX/NV_PY = centro de la base del nervio en la cara interior de la pared, NV_NX/NV_NY = normal
+' exterior de la pared ahí, NV_H = cuánto sobresale hacia dentro, NV_CH = chaflán
+Sub CalcNervios()
+    Dim f, dado, cabe, k, km, k1, j, nx, ny, tx, ty, t0, t1, lf, mx, my, tt, hueco, hn, ch, eje, mitad, sgn
+    Dim fnx, fny, nrx(), nry(), beta(), dins, dmin, delta, dn, a, b, rc, px, py, q, d2, nom_eje, v
+    f = LCase(FORMA)
+    N_NERV = 0
+    If f = "rectangular" Then
+        NucleoUsado NUC_W, NUC_D, cabe
+        dado = (NUCLEO_ANCHO > 0 Or NUCLEO_FONDO > 0)
+    ElseIf f = "poligonal" Then
+        ReDim nrx(NQ - 1), nry(NQ - 1), beta(NQ - 1)
+        For k = 0 To NQ - 1
+            NormalCara k, nrx(k), nry(k)
+        Next
+        dins = 0: dmin = 0
+        For k = 0 To NQ - 1
+            km = (k - 1 + NQ) Mod NQ
+            beta(k) = FMod(Atan2(nry(k), nrx(k)) - Atan2(nry(km), nrx(km)), 2 * Pi)
+            v = QX(k) * nrx(k) + QY(k) * nry(k)
+            If k = 0 Or v < dins Then dins = v
+            v = R_INT * (1 - Cos(beta(k) / 2))
+            If k = 0 Or v > dmin Then dmin = v
+        Next
+        dins = 2 * dins
+        dado = (NUCLEO_ANCHO > 0)
+        If dado Then dn = NUCLEO_ANCHO Else dn = dins - 2 * dmin
+        delta = (dins - dn) / 2
+        cabe = (delta >= dmin - 0.000000001) And (dn > 0)
+        NUC_W = dn: NUC_D = dn
+    Else
+        a = DIAM_INT / 2
+        If DIAM_INT_Y > 0 Then b = DIAM_INT_Y / 2 Else b = a
+        dado = (NUCLEO_ANCHO > 0)
+        If dado Then dn = NUCLEO_ANCHO Else dn = 2 * MinD(a, b)
+        cabe = (dn <= 2 * MinD(a, b) + 0.000000001)
+        NUC_W = dn: NUC_D = dn
     End If
-    ax = a - r: by = b - r
-    Set p1 = Pt2D(f2d, a, -by)
-    If by > 0.000001 Then Set p2 = Pt2D(f2d, a, by) Else Set p2 = p1
-    Set p3 = Pt2D(f2d, ax, b)
-    If ax > 0.000001 Then Set p4 = Pt2D(f2d, -ax, b) Else Set p4 = p3
-    Set p5 = Pt2D(f2d, -a, by)
-    If by > 0.000001 Then Set p6 = Pt2D(f2d, -a, -by) Else Set p6 = p5
-    Set p7 = Pt2D(f2d, -ax, -b)
-    If ax > 0.000001 Then Set p8 = Pt2D(f2d, ax, -b) Else Set p8 = p7
-    If by > 0.000001 Then Linea2D f2d, p1, p2, a, -by, a, by
-    Arco2D f2d, p2, p3, ax, by, r, 0, 0.5 * Pi
-    If ax > 0.000001 Then Linea2D f2d, p3, p4, ax, b, -ax, b
-    Arco2D f2d, p4, p5, -ax, by, r, 0.5 * Pi, Pi
-    If by > 0.000001 Then Linea2D f2d, p5, p6, -a, by, -a, -by
-    Arco2D f2d, p6, p7, -ax, -by, r, Pi, 1.5 * Pi
-    If ax > 0.000001 Then Linea2D f2d, p7, p8, -ax, -b, ax, -b
-    Arco2D f2d, p8, p1, ax, -by, r, 1.5 * Pi, 2 * Pi
+    If dado And Not cabe Then ERRORES = ERRORES & "El núcleo " & Fmt(NUC_W) & " x " & Fmt(NUC_D) & " mm no cabe en el interior." & vbCrLf
+    If NERVIOS <= 0 Or NERVIO_ANCHO <= 0 Or Not cabe Then Exit Sub
+    If f = "rectangular" Then
+        For eje = 0 To 1
+            If eje = 0 Then
+                hueco = ANCHO_INT / 2 - NUC_W / 2: lf = 2 * (FONDO_INT / 2 - R_INT): nom_eje = "X"
+            Else
+                hueco = FONDO_INT / 2 - NUC_D / 2: lf = 2 * (ANCHO_INT / 2 - R_INT): nom_eje = "Y"
+            End If
+            hn = hueco - NERVIO_HOLGURA
+            If NERVIOS * NERVIO_ANCHO > lf + 0.000000001 Then
+                ERRORES = ERRORES & "Los nervios no caben en las caras ±" & nom_eje & "." & vbCrLf
+            ElseIf hn < 0.05 Then
+                Aviso "El núcleo ya llena el interior en " & nom_eje & ": sin nervios en las caras ±" & nom_eje & "."
+            Else
+                ch = Chaflan(hn)
+                For Each sgn In Array(1, -1)
+                    If eje = 0 Then
+                        fnx = sgn: fny = 0: mitad = ANCHO_INT / 2
+                    Else
+                        fnx = 0: fny = sgn: mitad = FONDO_INT / 2
+                    End If
+                    For k = 0 To NERVIOS - 1
+                        tt = lf * ((k + 0.5) / NERVIOS - 0.5)
+                        If sgn > 0 Then nom_eje = "+" Else nom_eje = "-"
+                        If eje = 0 Then nom_eje = nom_eje & "X" Else nom_eje = nom_eje & "Y"
+                        AddNervio nom_eje, fnx * mitad - tt * fny, fny * mitad + tt * fnx, fnx, fny, hn, ch, hueco
+                    Next
+                Next
+            End If
+        Next
+    ElseIf f = "poligonal" Then
+        hueco = delta
+        hn = hueco - NERVIO_HOLGURA
+        If hn < 0.05 Then
+            Aviso "El núcleo ya llena el interior (hueco " & Fmt(hueco) & " mm): sin nervios."
+            Exit Sub
+        End If
+        ch = Chaflan(hn)
+        For k = 0 To NQ - 1
+            k1 = (k + 1) Mod NQ
+            nx = nrx(k): ny = nry(k): tx = -ny: ty = nx
+            t0 = R_INT * Tan(beta(k) / 2)
+            t1 = R_INT * Tan(beta(k1) / 2)
+            lf = Sqr((QX(k1) - QX(k)) ^ 2 + (QY(k1) - QY(k)) ^ 2) - t0 - t1
+            If NERVIOS * NERVIO_ANCHO > lf + 0.000000001 Then
+                ERRORES = ERRORES & "Los nervios no caben en la cara " & (k + 1) & "." & vbCrLf
+            Else
+                mx = QX(k) + (t0 + lf / 2) * tx: my = QY(k) + (t0 + lf / 2) * ty
+                For j = 0 To NERVIOS - 1
+                    tt = lf * ((j + 0.5) / NERVIOS - 0.5)
+                    AddNervio CStr(k + 1), mx + tt * tx, my + tt * ty, nx, ny, hn, ch, hueco
+                Next
+            End If
+        Next
+    Else
+        rc = NUC_W / 2
+        ' los nervios se acercan hacia el núcleo: deben caber alrededor de él
+        If NERVIOS * NERVIO_ANCHO > MinD(L_INT, 2 * Pi * rc) + 0.000000001 Then
+            ERRORES = ERRORES & "Los nervios no caben alrededor del núcleo." & vbCrLf
+            Exit Sub
+        End If
+        For k = 0 To NERVIOS - 1
+            EvalInterior L_INT * k / NERVIOS, px, py, nx, ny
+            q = px * nx + py * ny
+            d2 = px * px + py * py
+            hueco = q - Sqr(MaxD(q * q - d2 + rc * rc, 0))
+            hn = hueco - NERVIO_HOLGURA
+            If hn < 0.05 Then
+                Aviso "El núcleo ya llena el interior: sin nervios."
+            Else
+                AddNervio CStr(k + 1), px, py, nx, ny, hn, Chaflan(hn), hueco
+            End If
+        Next
+    End If
+End Sub
+
+' contorno de la pared desplazado u en un sketch (arcos tangentes unidos por rectas; un radio
+' que queda <= 0 es un vértice vivo)
+Sub ContornoSk2D(f2d, u)
+    Dim k, k1, n, r, fm, pm, a0, ini(), fin(), sx(), sy(), ex(), ey(), viv(), rr()
+    n = NARC
+    ReDim ini(n - 1), fin(n - 1), sx(n - 1), sy(n - 1), ex(n - 1), ey(n - 1), viv(n - 1), rr(n - 1)
+    For k = 0 To n - 1
+        r = AR_R(k) + u
+        rr(k) = r
+        If r > 0.0001 Then
+            viv(k) = False
+            sx(k) = AR_CX(k) + r * Cos(AR_P0(k)): sy(k) = AR_CY(k) + r * Sin(AR_P0(k))
+            ex(k) = AR_CX(k) + r * Cos(AR_P0(k) + AR_B(k)): ey(k) = AR_CY(k) + r * Sin(AR_P0(k) + AR_B(k))
+        Else
+            viv(k) = True
+            fm = r / Cos(AR_B(k) / 2): pm = AR_P0(k) + AR_B(k) / 2
+            sx(k) = AR_CX(k) + fm * Cos(pm): sy(k) = AR_CY(k) + fm * Sin(pm)
+            ex(k) = sx(k): ey(k) = sy(k)
+        End If
+    Next
+    For k = 0 To n - 1
+        Set ini(k) = Pt2D(f2d, sx(k), sy(k))
+    Next
+    For k = 0 To n - 1
+        k1 = (k + 1) Mod n
+        If viv(k) Then
+            Set fin(k) = ini(k)
+        ElseIf Sqr((ex(k) - sx(k1)) ^ 2 + (ey(k) - sy(k1)) ^ 2) < 0.000001 Then
+            Set fin(k) = ini(k1)          ' recta de longitud nula
+        Else
+            Set fin(k) = Pt2D(f2d, ex(k), ey(k))
+        End If
+    Next
+    For k = 0 To n - 1
+        k1 = (k + 1) Mod n
+        If Not viv(k) Then
+            a0 = FMod(AR_P0(k), 2 * Pi)
+            Arco2D f2d, ini(k), fin(k), AR_CX(k), AR_CY(k), rr(k), a0, a0 + AR_B(k)
+        End If
+        If Not (fin(k) Is ini(k1)) Then Linea2D f2d, fin(k), ini(k1), ex(k), ey(k), sx(k1), sy(k1)
+    Next
 End Sub
 
 ' Pad anular entre los contornos desplazados u_out y -EPS_B de la cara exterior, de z a z + alto
@@ -584,8 +1066,8 @@ Function PadAnular(body, z, alto, u_out, nombre)
         Set sk = body.Sketches.Add(Rf(pl))      ' ejes por defecto: X, Y (centrado en el eje Z)
     End If
     Set f2d = sk.OpenEdition()
-    RectRed2D f2d, CA + u_out, CB + u_out, CR + u_out
-    RectRed2D f2d, CA - EPS_B, CB - EPS_B, CR - EPS_B
+    ContornoSk2D f2d, u_out
+    ContornoSk2D f2d, -EPS_B
     sk.CloseEdition
     oPart.InWorkObject = body
     Set pad = SF.AddNewPad(sk, alto)
@@ -641,19 +1123,16 @@ End Function
 ' Elementos de la guía de un devanado (rectas y arcos de hélice) en la cara desplazada u
 Dim EL_OBJ(), EL_SA(), EL_SB(), NEL
 
-' longitud recorrida sobre las esquinas entre s = 0 y s (periódica: cada vuelta suma 2*pi*R)
-Function AcumArco(s)
-    Dim m, r, k, acc, ov
+' ángulo girado por la normal (en las esquinas / arcos) entre s = 0 y s (periódico: 2*pi por vuelta)
+Function GiroAcum(s)
+    Dim m, r, k, acc
     m = Int(s / CL)
     r = s - m * CL
     acc = 0
     For k = 0 To NPK - 1
-        If PK_T(k) = "A" Then
-            ov = MinD(MaxD(r - PK_S0(k), 0), PK_LEN(k))
-            acc = acc + ov
-        End If
+        If PK_T(k) = "A" Then acc = acc + MinD(MaxD(r - PK_S0(k), 0), PK_LEN(k)) / PK_R(k)
     Next
-    AcumArco = m * 2 * Pi * CR + acc
+    GiroAcum = m * 2 * Pi + acc
 End Function
 
 ' z del eje del cable: pendiente constante a lo largo de la propia guía (situada a W_UC de la
@@ -662,7 +1141,7 @@ End Function
 Function ZGuia(i, sig)
     Dim lam, sc
     sc = MinD(MaxD(sig, 0), W_SN(i))
-    lam = sc + (W_UC(i) / CR) * W_DIR(i) * (AcumArco(W_S0(i) + W_DIR(i) * sc) - AcumArco(W_S0(i)))
+    lam = sc + W_UC(i) * W_DIR(i) * (GiroAcum(W_S0(i) + W_DIR(i) * sc) - GiroAcum(W_S0(i)))
     ZGuia = W_Z0(i) + W_P(i) * (lam + sig - sc) / (CL + 2 * Pi * W_UC(i))
 End Function
 
@@ -736,7 +1215,7 @@ Sub ConstruirGuia(i, u, sa, sb, forzados)
         If s2 <= 0.000000001 Or s1 >= W_SN(i) - 0.000000001 Or PK_T(kp) = "L" Then
             Set el = HSF.AddNewLinePtPt(Rf(pA), Rf(pB))
         Else
-            dphi = (s2 - s1) / CR
+            dphi = (s2 - s1) / PK_R(kp)
             alt = z2 - z1
             pitch = alt * 2 * Pi / dphi
             Set el = HSF.AddNewHelix(Rf(EJES(PK_E(kp))), False, Rf(pA), pitch, alt, cw, 0, 0, False)
@@ -814,13 +1293,14 @@ Sub CATMain()
     GSC.Name = "Construccion"
     L = CL
 
-    ' eje Z (dirección de arrastre) y ejes verticales de las 4 esquinas
+    ' eje Z (dirección de arrastre) y ejes verticales de los arcos del contorno (esquinas)
     Set lineZ = HSF.AddNewLinePtDir(Rf(PuntoXYZ(0, 0, 0)), HSF.AddNewDirectionByCoord(0, 0, 1), 0, ALTURA, False)
     GSC.AppendHybridShape lineZ
     lineZ.Name = "EjeZ"
     Set REFZ = Rf(lineZ)
-    For kk = 0 To 3
-        Set EJES(kk) = HSF.AddNewLinePtDir(Rf(PuntoXYZ(ESQ_X(kk), ESQ_Y(kk), 0)), _
+    ReDim EJES(NARC - 1)
+    For kk = 0 To NARC - 1
+        Set EJES(kk) = HSF.AddNewLinePtDir(Rf(PuntoXYZ(AR_CX(kk), AR_CY(kk), 0)), _
                                         HSF.AddNewDirectionByCoord(0, 0, 1), 0, ALTURA, False)
         GSC.AppendHybridShape EJES(kk)
         EJES(kk).Name = "EjeEsquina" & (kk + 1)
@@ -829,8 +1309,8 @@ Sub CATMain()
     ' ---- Pared
     Set sk = oBody.Sketches.Add(oPart.OriginElements.PlaneXY)
     Set f2d = sk.OpenEdition()
-    RectRed2D f2d, CA, CB, CR
-    RectRed2D f2d, ANCHO_INT / 2, FONDO_INT / 2, R_INT
+    ContornoSk2D f2d, 0
+    ContornoSk2D f2d, -PARED
     sk.CloseEdition
     oPart.InWorkObject = oBody
     Set pad = SF.AddNewPad(sk, ALTURA)
@@ -847,7 +1327,8 @@ Sub CATMain()
         Else
             dz = 0: dsig = 0
             ' extremos planos: la ranura se prolonga recta hasta salir de la banda por la esquina
-            ext = Sqr((CR + W_F(i) + W_RG(i) + 0.5) ^ 2 - (CR + W_UC(i)) ^ 2)
+            ' (con el mayor radio del contorno: en los demás sale antes)
+            ext = Sqr((R_MAX + W_F(i) + W_RG(i) + 0.5) ^ 2 - (R_MAX + W_UC(i)) ^ 2)
         End If
         dl = MinD(0.05, 0.01 * W_P(i))
 
@@ -903,9 +1384,7 @@ Sub CATMain()
     ' Pad simétrico a lo ancho; arranca dentro de la pared (PARED / 2) para unirse a ella
     ein = 0.5 * PARED
     For kk = 0 To N_NERV - 1
-        If NV_NX(kk) <> 0 Then mitad = ANCHO_INT / 2 Else mitad = FONDO_INT / 2
-        tx = -NV_NY(kk): ty = NV_NX(kk)
-        x = NV_NX(kk) * mitad + NV_T(kk) * tx: y = NV_NY(kk) * mitad + NV_T(kk) * ty
+        x = NV_PX(kk): y = NV_PY(kk)
         hn = NV_H(kk): ch = NV_CH(kk)
         ' coordenada horizontal local a lo largo de la normal exterior: + hacia la pared
         If ch > 0.000001 Then

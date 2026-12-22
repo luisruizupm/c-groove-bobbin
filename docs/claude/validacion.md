@@ -3,15 +3,15 @@
 Las tres implementaciones deben coincidir. Tras cualquier cambio de lógica o geometría hay que
 ejecutar, de menos a más costoso:
 
-| Prueba | Qué comprueba | Referencia (2026-12-05) |
+| Prueba | Qué comprueba | Referencia (2026-12-22, con formas redonda y poligonal) |
 |---|---|---|
 | `python pruebas/test_plantillas.py` | El bloque `Sub Parametros()` de CATIA y el `PARAMETROS` de Fusion coinciden con lo que genera `exportar` desde `Carrete()` | OK / OK. Con `--regenerar` los reescribe |
-| `python pruebas/test_logica.py fusion` | `calcular` de Fusion (importado con módulos adsk falsos) frente a Python, en 600 casos aleatorios | 263 válidos, 0 diferencias (dif. máx. 0) |
-| `python pruebas/test_logica.py catia` | `Calcular` de CATIA ejecutado con cscript frente a Python, en 200 casos. No necesita CATIA abierto | 91 iguales, 109 no válidos en ambas, 0 distintos (~2 min) |
-| `python pruebas/test_robustez.py` | Que la malla Python sea variedad cerrada y limpia (`verificar_stl`, en float32) en 675 casos | 311 válidos, 0 fallos, 0 sucias (~45 s) |
-| `python pruebas/test_gui.py` | La GUI recorre las cotas calculadas: campos bloqueados y con el valor de `calcular`, la cadena de cotas suma la altura y se abre la ventana CATIA/Fusion | GUI: OK |
-| `python pruebas/validar_cad.py catia <json>` | Construye en CATIA y compara volumen B-rep y STL con la malla fina de Python | `ejemplos/dos_devanados.json` (5 s): vértices CATIA → Python 0,0008 mm, volumen +0,008 %. El sentido Python → CATIA da ~0,17 mm por el facetado del STL que exporta CATIA |
-| `python pruebas/validar_cad.py fusion <json>` | Lo mismo en Fusion, por MCP | (160 s) vértices Fusion → Python 0,051 mm, Python → Fusion 0,019 mm, volumen +0,012 % |
+| `python pruebas/test_logica.py fusion` | `calcular` de Fusion (importado con módulos adsk falsos) frente a Python, en 600 casos aleatorios | 253 válidos (109 rectangulares, 83 redondos, 61 poligonales), 0 diferencias (dif. máx. 2e-13) |
+| `python pruebas/test_logica.py catia` | `Calcular` de CATIA ejecutado con cscript frente a Python, en 200 casos. No necesita CATIA abierto | 93 iguales, 107 no válidos en ambas, 0 distintos (~2 min) |
+| `python pruebas/test_robustez.py` | Que la malla Python sea variedad cerrada y limpia (`verificar_stl`, en float32) en 675 casos | 290 válidos, 0 fallos, 0 sucias (~75 s) |
+| `python pruebas/test_gui.py` | La GUI recorre las cotas calculadas: campos bloqueados y con el valor de `calcular`, la cadena de cotas suma la altura, recorre las pestañas de forma (con sus ajustes avanzados) y se abre la ventana CATIA/Fusion | GUI: OK |
+| `python pruebas/validar_cad.py catia <json>` | Construye en CATIA y compara volumen B-rep y STL con la malla fina de Python | `ejemplos/dos_devanados.json` (5 s): vértices CATIA → Python 0,0008 mm, volumen +0,008 %. El sentido Python → CATIA da ~0,17 mm por el facetado del STL que exporta CATIA. Formas nuevas: redondo Ø30 0,0043 mm / +0,018 %, hexágono 0,0007 / +0,009 %, elipse 40 x 26 con extremos planos 0,0015 / +0,008 %, polígono irregular de 5 vértices 0,014 / +0,005 % |
+| `python pruebas/validar_cad.py fusion <json>` | Lo mismo en Fusion, por MCP | (160 s) vértices Fusion → Python 0,051 mm, Python → Fusion 0,019 mm, volumen +0,012 % (rectangular; las formas redonda y poligonal aún no se han construido en Fusion, solo se ha probado `Constructor` con adsk simulado) |
 
 Los casos aleatorios salen de `pruebas/casos.py` (`casos(semilla, n)`). Cubren todas las
 opciones, y muchos casos son no válidos a propósito: también se comprueba que las tres

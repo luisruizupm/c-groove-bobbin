@@ -52,6 +52,42 @@ def comprobar(app, cota):
         fallos.append(f"{cota}: la cadena de cotas suma {suma + pest:.4f} != altura {H:.4f}")
 
 
+def formas(app):
+    """Recorre las pestañas de forma (y sus ajustes avanzados): la pieza se construye en cada una
+    y la tabla de devanados ofrece las caras de esa forma."""
+    pruebas = [("redondo", False), ("redondo", True), ("poligonal", False), ("poligonal", True),
+               ("rectangular", False)]
+    for forma, avanzado in pruebas:
+        app.nb_forma.select(G.FORMAS.index(forma))
+        app.update()
+        if forma in app.avanzado:
+            app.avanzado[forma][0].set(avanzado)
+            app._avanzado(forma)
+            if forma == "redondo" and avanzado:
+                app.vars["diam_int_y"][0].set("38")
+        app.update()
+        app.actualizar()
+        app.update()
+        c = app._leer()
+        dp = calcular(c)
+        op = list(app.filas[0]["cara_inicio"][1].cget("values"))
+        print(f"forma {forma:11s} avanzado {avanzado!s:5s}: {app.estado.cget('text')}; caras {' '.join(op)}; "
+              f"vértices '{c.vertices[:30]}' diam_y {c.diam_int_y:g}")
+        if c.forma != forma:
+            fallos.append(f"pestaña {forma}: se lee forma {c.forma}")
+        if dp.errores or app.estado.cget("text") != "OK":
+            fallos.append(f"forma {forma} avanzado {avanzado}: {dp.errores or app.estado.cget('text')}")
+        if forma == "poligonal" and op != [str(k + 1) for k in range(len(dp.cont.caras))]:
+            fallos.append(f"caras del polígono en la tabla: {op}")
+        if forma == "poligonal" and avanzado != bool(c.vertices):
+            fallos.append("vértices del polígono irregular")
+        if forma == "redondo" and avanzado != (c.diam_int_y > 0):
+            fallos.append("diámetro en Y del redondo elíptico")
+    for forma in ("redondo", "poligonal"):
+        app.avanzado[forma][0].set(False)
+        app._avanzado(forma)
+
+
 def cambiar_idioma(app, cod):
     antes = app._leer().to_dict()
     app.var_idioma.set(I.IDIOMAS[cod])
@@ -84,6 +120,8 @@ def main():
                 fallos.append("no se abre la ventana CATIA / Fusion")
             for w in tops:
                 w.destroy()
+            formas(app)
+            comprobar(app, "paso")
             cambiar_idioma(app, "en")
             for cota in ("margenes", "paso"):
                 comprobar(app, cota)

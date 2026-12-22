@@ -81,6 +81,7 @@ def prueba_fusion(semillas=(1, 2, 3, 4), n=150):
                     print(nom, "distintos", seed, k)
                     nerr += 1
             cnt[c.cota_calculada] += 1
+            cnt[c.forma] += 1
             cnt["con nervios"] += bool(dp.nervios)
             nok += 1
     print(f"Fusion-Python: válidos {nok}, diferencias {nerr}, dif. máx {maxd:.2e}; {dict(cnt)}")
@@ -109,7 +110,7 @@ Sub Prueba()
         WScript.Echo "V " & Q(V_S(k)) & " " & Q(V_Z(k))
     Next
     For k = 0 To N_NERV - 1
-        WScript.Echo "N " & Q(NV_NX(k)) & " " & Q(NV_NY(k)) & " " & Q(NV_T(k)) & " " & Q(NV_H(k)) & " " & Q(NV_CH(k))
+        WScript.Echo "N " & Q(NV_PX(k)) & " " & Q(NV_PY(k)) & " " & Q(NV_NX(k)) & " " & Q(NV_NY(k)) & " " & Q(NV_H(k)) & " " & Q(NV_CH(k))
     Next
 End Sub
 Prueba
@@ -123,7 +124,7 @@ def _esperado(dp):
     L += [("D", d.p, d.s0, d.sN, d.z0, d.env_inf, d.env_sup) for d in dp.devs]
     L += [("P", a, b) for a, b in dp.pestanas]
     L += [("V", s, z) for s, z, i, t in dp.ventanas]
-    L += [("N", float(nv[1]), float(nv[2]), nv[3], nv[4], nv[5]) for nv in dp.nervios]
+    L += [("N",) + tuple(float(x) for x in nv[1:]) for nv in dp.nervios]
     return L
 
 

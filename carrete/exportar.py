@@ -25,10 +25,17 @@ MANIFEST_FUSION = os.path.join(RAIZ, "fusion", "Carrete", "Carrete.manifest")
 # (título de sección, [(clave Python, nombre CATIA, comentario)])
 SECCIONES = [
     ("Núcleo / pared (mm)", [
-        ("ancho_int", "ANCHO_INT", "dimensión interior libre en X"),
-        ("fondo_int", "FONDO_INT", "dimensión interior libre en Y"),
+        ("forma", "FORMA", '"rectangular", "redondo" o "poligonal"'),
+        ("ancho_int", "ANCHO_INT", "rectangular: dimensión interior libre en X"),
+        ("fondo_int", "FONDO_INT", "rectangular: dimensión interior libre en Y"),
+        ("diam_int", "DIAM_INT", "redondo: diámetro interior (en X)"),
+        ("diam_int_y", "DIAM_INT_Y", "redondo: diámetro interior en Y (0 = circular, otro = elíptico)"),
+        ("lados", "LADOS", "poligonal regular: número de lados (la cara 1 mira a +X)"),
+        ("entrecaras_int", "ENTRECARAS_INT", "poligonal regular: distancia interior entre caras opuestas"),
+        ("vertices", "VERTICES",
+         'poligonal irregular: "x1 y1; x2 y2; ..." vértices interiores (convexo), "" = regular'),
         ("pared", "PARED", "grosor de pared"),
-        ("radio_ext", "RADIO_EXT", "radio de acuerdo de la cara exterior de la pared"),
+        ("radio_ext", "RADIO_EXT", "radio de acuerdo de la cara exterior (rectangular y poligonal)"),
         ("altura", "ALTURA", "altura total"),
     ]),
     ("Cable / perfil C", [
@@ -52,7 +59,7 @@ SECCIONES = [
         ("brida_holgura", "BRIDA_HOLGURA", "holgura por lado"),
         ("brida_dist", "BRIDA_DIST", "distancia desde el extremo de la cara (entrada del cable) a la ranura"),
     ]),
-    ("Pestañas horizontales (desplazamiento del rectángulo exterior de la pared)", [
+    ("Pestañas horizontales (desplazamiento del contorno exterior de la pared)", [
         ("pestana_inf", "PESTANA_INF", ""),
         ("pestana_sup", "PESTANA_SUP", ""),
         ("pestana_entre", "PESTANA_ENTRE", "una pestaña centrada en cada hueco entre devanados"),
@@ -60,10 +67,10 @@ SECCIONES = [
         ("pestana_espesor", "PESTANA_ESP", "espesor"),
     ]),
     ("Nervios interiores: tocan el núcleo y fijan el carrete", [
-        ("nervios", "NERVIOS", "nervios por cara (0 = ninguno), repartidos a lo largo de la cara"),
+        ("nervios", "NERVIOS", "nervios por cara (0 = ninguno); en los redondos, en total"),
         ("nervio_ancho", "NERVIO_ANCHO", ""),
-        ("nucleo_ancho", "NUCLEO_ANCHO", "núcleo en X (0 = el mayor que cabe con esquinas vivas)"),
-        ("nucleo_fondo", "NUCLEO_FONDO", "núcleo en Y (0 = el mayor que cabe)"),
+        ("nucleo_ancho", "NUCLEO_ANCHO", "núcleo en X, su diámetro o entre caras (0 = el mayor que cabe)"),
+        ("nucleo_fondo", "NUCLEO_FONDO", "núcleo en Y, solo rectangular (0 = el mayor que cabe)"),
         ("nervio_holgura", "NERVIO_HOLGURA", "holgura nervio-núcleo (negativa = apriete)"),
         ("nervio_chaflan", "NERVIO_CHAFLAN", "chaflán de entrada a 45° arriba y abajo"),
     ]),
@@ -114,7 +121,7 @@ def bloque_catia(c: Carrete, nombre_pieza: str = "Carrete", exportar_stl: str = 
     L += ["",
           "    ' --- Devanados (de abajo arriba)",
           "    '      Dev indice, vueltas, sentido (\"D\" dextro / \"I\" levo),",
-          "    '          cara de entrada (\"+X\", \"+Y\", \"-X\", \"-Y\"),",
+          "    '          cara de entrada (\"+X\", \"+Y\", \"-X\", \"-Y\"; en los poligonales \"1\", \"2\"...),",
           "    '          cara de salida (\"auto\" = la que deja las vueltas más próximas a las pedidas),",
           "    '          diam. cable (0 = global), paso (0 = automático; no se usa si COTA_CALCULADA = \"paso\"),",
           "    '          sep. al siguiente (-1 = global), bridas inicio, bridas fin",
@@ -174,7 +181,7 @@ def bloque_fusion(c: Carrete) -> str:
         for k, _, com in campos:
             L.append(_linea(f"    {k}={_lit(getattr(c, k))},", com, pref="#"))
     L += ["    # devanados, de abajo arriba.",
-          '    #   cara_inicio: cara por la que entra el cable ("+X", "+Y", "-X", "-Y")',
+          '    #   cara_inicio: cara por la que entra el cable ("+X", "+Y", "-X", "-Y"; poligonales "1", "2"...)',
           '    #   cara_fin: cara por la que sale, o "auto" (la que deja las vueltas más próximas a las pedidas)',
           '    #   opcionales: diam_cable, paso (no se usa si cota_calculada = "paso"), sep_siguiente,',
           "    #   bridas_inicio, bridas_fin",

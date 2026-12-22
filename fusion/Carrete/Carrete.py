@@ -2,7 +2,10 @@
 
 Misma geometría que el programa Python (carrete/) y que la macro de CATIA (catia/Carrete.catvbs):
   - Eje del núcleo = Z, carrete de z = 0 a z = altura. X = ancho, Y = fondo (mm).
-  - Caras: +X, +Y, -X, -Y. Cada devanado empieza en el extremo de la cara por la que entra el
+  - Forma rectangular, redonda (circular o elíptica) o poligonal (regular o con los vértices
+    dados): siempre arcos tangentes unidos por rectas.
+  - Caras: +X, +Y, -X, -Y (poligonal: "1", "2"...; redondo: puntos de normal 0, 90, 180 y 270°).
+    Cada devanado empieza en el extremo de la cara por la que entra el
     cable (justo donde acaba la esquina) y termina en el extremo de la cara de salida; fuera de
     ese tramo la guía sigue recta por la tangente (el cable entra y sale recto).
   - La guía es el eje del cable, con pendiente constante a lo largo de ella misma: rectas en
@@ -10,7 +13,7 @@ Misma geometría que el programa Python (carrete/) y que la macro de CATIA (cati
     (cada tramo de barrido es una única NURBS cúbica C1, error < 0,001 mm).
   - Por devanado: extrusión de la banda (cuerpo aparte), barrido de corte de la ranura circular,
     4 barridos de corte "cuña" (extremos helicoidales) y unión (Combinar) con la pared.
-  - Pestañas horizontales opcionales (desplazamiento del rectángulo exterior de la pared).
+  - Pestañas horizontales opcionales (desplazamiento del contorno exterior de la pared).
   - Ranuras pasantes para bridas, por encima y por debajo del cable, junto a la entrada y la
     salida de cada devanado.
   - Nervios interiores opcionales que tocan el núcleo y fijan el carrete.
@@ -36,10 +39,16 @@ import adsk.fusion
 # ------------------------------------ PARÁMETROS (mm, grados) ------------------------------------
 PARAMETROS = dict(
     # núcleo / pared (mm)
-    ancho_int=79.2,         # dimensión interior libre en X
-    fondo_int=46.5,         # dimensión interior libre en Y
+    forma="rectangular",    # "rectangular", "redondo" o "poligonal"
+    ancho_int=79.2,         # rectangular: dimensión interior libre en X
+    fondo_int=46.5,         # rectangular: dimensión interior libre en Y
+    diam_int=50.0,          # redondo: diámetro interior (en X)
+    diam_int_y=0.0,         # redondo: diámetro interior en Y (0 = circular, otro = elíptico)
+    lados=6,                # poligonal regular: número de lados (la cara 1 mira a +X)
+    entrecaras_int=50.0,    # poligonal regular: distancia interior entre caras opuestas
+    vertices="",            # poligonal irregular: "x1 y1; x2 y2; ..." vértices interiores (convexo), "" = regular
     pared=1.0,              # grosor de pared
-    radio_ext=4.0,          # radio de acuerdo de la cara exterior de la pared
+    radio_ext=4.0,          # radio de acuerdo de la cara exterior (rectangular y poligonal)
     altura=90.0,            # altura total
     # cable / perfil C
     diam_cable=4.6,
@@ -58,21 +67,21 @@ PARAMETROS = dict(
     brida_espesor=1.1,      # espesor de la brida (alto de la ranura)
     brida_holgura=0.2,      # holgura por lado
     brida_dist=1.0,         # distancia desde el extremo de la cara (entrada del cable) a la ranura
-    # pestañas horizontales (desplazamiento del rectángulo exterior de la pared)
+    # pestañas horizontales (desplazamiento del contorno exterior de la pared)
     pestana_inf=False,
     pestana_sup=False,
     pestana_entre=False,    # una pestaña centrada en cada hueco entre devanados
     pestana_vuelo=4.0,      # cuánto sobresale de la cara exterior de la pared
     pestana_espesor=1.0,    # espesor
     # nervios interiores: tocan el núcleo y fijan el carrete
-    nervios=0,              # nervios por cara (0 = ninguno), repartidos a lo largo de la cara
+    nervios=0,              # nervios por cara (0 = ninguno); en los redondos, en total
     nervio_ancho=2.0,
-    nucleo_ancho=0.0,       # núcleo en X (0 = el mayor que cabe con esquinas vivas)
-    nucleo_fondo=0.0,       # núcleo en Y (0 = el mayor que cabe)
+    nucleo_ancho=0.0,       # núcleo en X, su diámetro o entre caras (0 = el mayor que cabe)
+    nucleo_fondo=0.0,       # núcleo en Y, solo rectangular (0 = el mayor que cabe)
     nervio_holgura=0.1,     # holgura nervio-núcleo (negativa = apriete)
     nervio_chaflan=0.5,     # chaflán de entrada a 45° arriba y abajo
     # devanados, de abajo arriba.
-    #   cara_inicio: cara por la que entra el cable ("+X", "+Y", "-X", "-Y")
+    #   cara_inicio: cara por la que entra el cable ("+X", "+Y", "-X", "-Y"; poligonales "1", "2"...)
     #   cara_fin: cara por la que sale, o "auto" (la que deja las vueltas más próximas a las pedidas)
     #   opcionales: diam_cable, paso (no se usa si cota_calculada = "paso"), sep_siguiente,
     #   bridas_inicio, bridas_fin
@@ -91,37 +100,66 @@ COTAS = ("paso", "altura", "margen_sup", "margenes")
 
 
 # =========================================== GEOMETRÍA ===========================================
-class Contorno:
-    """Rectángulo redondeado (semiejes a, b, radio R) recorrido antihorario, s = 0 en (a, 0)."""
+FORMAS = ("rectangular", "redondo", "poligonal")
+ARCOS_CUADRANTE = 6        # arcos por cuadrante con que se aproxima una elipse
 
-    def __init__(self, a, b, R):
-        self.a, self.b, self.R = a, b, R
-        ax, by = a - R, b - R
-        self.pz = []   # (tipo, s0, long, p0/centro, t/phi0, n)
+
+class Contorno:
+    """Contorno convexo cerrado antihorario: arcos de circunferencia unidos por rectas tangentes
+    (réplica de carrete.modelo.Contorno). arcos: [(cx, cy, r, phi0, beta)], la normal exterior
+    gira de phi0 a phi0 + beta en el arco; r = 0 es un vértice vivo. La recta que precede al arco
+    k es la cara caras[k]; s = 0 en el punto medio de la cara 0. En los redondos las "caras" +X,
+    +Y, -X, -Y son los puntos de normal 0, 90, 180 y 270°."""
+
+    def __init__(self, arcos, caras=None, redondo=False):
+        self.arcos = [tuple(float(v) for v in x) for x in arcos]
+        self.redondo = redondo
+        n = len(self.arcos)
+        ini = [(cx + r * math.cos(p0), cy + r * math.sin(p0)) for cx, cy, r, p0, bb in self.arcos]
+        fin = [(cx + r * math.cos(p0 + bb), cy + r * math.sin(p0 + bb)) for cx, cy, r, p0, bb in self.arcos]
+        self.pz = []   # ("L", s0, long, p0, t, n) | ("A", s0, long, centro, phi0, r)
         s = 0.0
 
-        def L(p0, t, n, ln):
+        def recta(pa, pb):
             nonlocal s
+            ln = math.hypot(pb[0] - pa[0], pb[1] - pa[1])
             if ln > 1e-9:
-                self.pz.append(("L", s, ln, p0, t, n))
+                tt = ((pb[0] - pa[0]) / ln, (pb[1] - pa[1]) / ln)
+                self.pz.append(("L", s, ln, pa, tt, (tt[1], -tt[0])))
                 s += ln
+            return ln
 
-        def A(c, phi0):
-            nonlocal s
-            ln = 0.5 * math.pi * R
-            self.pz.append(("A", s, ln, c, phi0, None))
-            s += ln
-
-        L((a, 0.0), (0.0, 1.0), (1.0, 0.0), by)
-        A((ax, by), 0.0)
-        L((ax, b), (-1.0, 0.0), (0.0, 1.0), 2 * ax)
-        A((-ax, by), 0.5 * math.pi)
-        L((-a, by), (0.0, -1.0), (-1.0, 0.0), 2 * by)
-        A((-ax, -by), math.pi)
-        L((-ax, -b), (1.0, 0.0), (0.0, -1.0), 2 * ax)
-        A((ax, -by), 1.5 * math.pi)
-        L((a, -by), (0.0, 1.0), (1.0, 0.0), by)
+        tramos = [None] * n
+        medio = (0.5 * (fin[n - 1][0] + ini[0][0]), 0.5 * (fin[n - 1][1] + ini[0][1]))
+        l0 = recta(medio, ini[0])
+        tramos[0] = (-l0, l0)
+        for k, (cx, cy, r, p0, bb) in enumerate(self.arcos):
+            ln = r * bb
+            if ln > 1e-12:
+                self.pz.append(("A", s, ln, (cx, cy), p0, r))
+                s += ln
+            if k < n - 1:
+                sa = s
+                recta(fin[k], ini[k + 1])
+                tramos[k + 1] = (sa, s)
+        recta(fin[n - 1], medio)
         self.L = s
+        if redondo:
+            caras = list(CARAS)
+            tramos = [(self.s_de_normal(0.5 * math.pi * k),) * 2 for k in range(4)]
+        etiquetas = caras or [str(k + 1) for k in range(n)]
+        self.normales = {} if redondo else dict(zip(etiquetas, [x[3] for x in self.arcos]))
+        self.caras = dict(zip(etiquetas, tramos))
+        rs = [x[2] for x in self.arcos if x[2] > 0]
+        self.Rmin, self.Rmax = (min(rs), max(rs)) if rs else (0.0, 0.0)
+
+    def s_de_normal(self, theta):
+        for p in self.pz:
+            if p[0] == "A":
+                d = (theta - p[4]) % (2 * math.pi)
+                if d <= p[2] / p[5] + 1e-12:
+                    return p[1] + d * p[5]
+        return 0.0
 
     def idx(self, s):
         s = s % self.L
@@ -138,26 +176,218 @@ class Contorno:
         ds = s - p[1]
         if p[0] == "L":
             return (p[3][0] + ds * p[4][0], p[3][1] + ds * p[4][1], p[5][0], p[5][1], p[4][0], p[4][1])
-        phi = p[4] + ds / self.R
+        phi = p[4] + ds / p[5]
         c, sn = math.cos(phi), math.sin(phi)
-        return (p[3][0] + self.R * c, p[3][1] + self.R * sn, c, sn, -sn, c)
+        return (p[3][0] + p[5] * c, p[3][1] + p[5] * sn, c, sn, -sn, c)
 
-    def arco_acum(self, s):
-        """Longitud recorrida sobre las esquinas entre s = 0 y s (periódica: 2*pi*R por vuelta)."""
+    def angulo_normal(self, s):
+        px, py, nx, ny, tx, ty = self.evaluar(s)
+        return math.degrees(math.atan2(ny, nx)) % 360.0
+
+    def giro_acum(self, s):
+        """Ángulo girado por la normal entre s = 0 y s (periódico: 2*pi por vuelta)."""
         m = math.floor(s / self.L)
         r = s - m * self.L
         acc = 0.0
         for p in self.pz:
             if p[0] == "A":
-                acc += min(max(r - p[1], 0.0), p[2])
-        return m * 2 * math.pi * self.R + acc
+                acc += min(max(r - p[1], 0.0), p[2]) / p[5]
+        return m * 2 * math.pi + acc
 
     def tramo_cara(self, cara):
-        """(sa, sb): tramo recto de una cara en s (sentido antihorario). sa < 0 en la cara +X."""
-        ax, by, q = self.a - self.R, self.b - self.R, 0.5 * math.pi * self.R
-        k = CARAS.index(cara)
-        ini = (-by, by + q, by + 2 * q + 2 * ax, 3 * by + 3 * q + 2 * ax)[k]
-        return ini, ini + (2 * by, 2 * ax, 2 * by, 2 * ax)[k]
+        """(sa, sb): tramo recto de una cara en s. sa < 0 en la cara 1 (+X en el rectángulo)."""
+        return self.caras[cara]
+
+    def caja(self, u=0.0):
+        xs, ys = [], []
+        for p in self.pz:
+            for f in (0.0, 0.5, 1.0):
+                px, py, nx, ny, tx, ty = self.evaluar(p[1] + f * p[2])
+                xs.append(px + u * nx)
+                ys.append(py + u * ny)
+        return max(xs) - min(xs), max(ys) - min(ys)
+
+
+def _ang(x, y):
+    return math.atan2(y, x)
+
+
+def arcos_desplazados(arcos, u):
+    """Arcos del contorno desplazado u; un radio <= 0 pasa a vértice vivo (corte de las rectas)."""
+    out = []
+    for cx, cy, r, p0, bb in arcos:
+        ru = r + u
+        if ru > 1e-9:
+            out.append((cx, cy, ru, p0, bb))
+        else:
+            fm = ru / math.cos(bb / 2)
+            pm = p0 + bb / 2
+            out.append((cx + fm * math.cos(pm), cy + fm * math.sin(pm), 0.0, p0, bb))
+    return out
+
+
+def leer_vertices(txt):
+    pts = []
+    for trozo in str(txt).replace("\n", ";").split(";"):
+        trozo = trozo.strip()
+        if not trozo:
+            continue
+        v = trozo.replace(",", " ").split()
+        if len(v) != 2:
+            raise ValueError(trozo)
+        pts.append((float(v[0]), float(v[1])))
+    return pts
+
+
+def vertices_poligono(c):
+    """Polígono interior de esquinas vivas (antihorario), cara 1 = del vértice 1 al 2."""
+    if str(c["vertices"]).strip():
+        Q = leer_vertices(c["vertices"])
+        if len(Q) >= 3:
+            area = sum(Q[k][0] * Q[(k + 1) % len(Q)][1] - Q[(k + 1) % len(Q)][0] * Q[k][1] for k in range(len(Q)))
+            if area < 0:
+                Q = [Q[0]] + Q[:0:-1]
+        return Q
+    n = int(c["lados"])
+    rc = 0.5 * c["entrecaras_int"] / math.cos(math.pi / n)
+    return [(rc * math.cos(2 * math.pi * k / n - math.pi / n), rc * math.sin(2 * math.pi * k / n - math.pi / n))
+            for k in range(n)]
+
+
+def normales_poligono(Q):
+    n = len(Q)
+    nr = []
+    for k in range(n):
+        ex_, ey_ = Q[(k + 1) % n][0] - Q[k][0], Q[(k + 1) % n][1] - Q[k][1]
+        ln = math.hypot(ex_, ey_)
+        nr.append((ey_ / ln, -ex_ / ln))
+    return nr
+
+
+def arcos_poligono(Q, pared, R):
+    """Arcos de la cara exterior (Q desplazado 'pared', radio R en cada vértice), empezando por
+    el vértice 2. -> (arcos, normales de las caras)"""
+    n = len(Q)
+    nr = normales_poligono(Q)
+    arcos = []
+    for k in list(range(1, n)) + [0]:
+        na, nb = nr[k - 1], nr[k]
+        p0 = _ang(*na)
+        beta = (_ang(*nb) - p0) % (2 * math.pi)
+        f = (pared - R) / (1 + na[0] * nb[0] + na[1] * nb[1])
+        arcos.append((Q[k][0] + f * (na[0] + nb[0]), Q[k][1] + f * (na[1] + nb[1]), R, p0, beta))
+    return arcos, nr
+
+
+def arcos_redondo(dx, dy, pared, k=ARCOS_CUADRANTE):
+    """Arcos de la cara exterior de un redondo (círculo: 4 arcos; elipse: k arcos tangentes por
+    cuadrante con los radios de curvatura corregidos para cerrar en (a, 0) y (0, b))."""
+    a = dx / 2
+    b = dy / 2 if dy > 0 else a
+    if abs(a - b) < 1e-9:
+        return [(0.0, 0.0, a + pared, 0.5 * math.pi * q, 0.5 * math.pi) for q in range(4)]
+    th = [0.5 * math.pi * j / k for j in range(k + 1)]
+    rho, dc, ds = [], [], []
+    for j in range(k):
+        tm = 0.5 * (th[j] + th[j + 1])
+        t_ = math.atan2(b * math.sin(tm), a * math.cos(tm))
+        rho.append((a * a * math.sin(t_) ** 2 + b * b * math.cos(t_) ** 2) ** 1.5 / (a * b))
+        dc.append(math.cos(th[j + 1]) - math.cos(th[j]))
+        ds.append(math.sin(th[j + 1]) - math.sin(th[j]))
+    g11 = sum(x * x for x in dc); g12 = sum(x * y for x, y in zip(dc, ds)); g22 = sum(y * y for y in ds)
+    r1 = -a - sum(r * x for r, x in zip(rho, dc)); r2 = b - sum(r * y for r, y in zip(rho, ds))
+    det = g11 * g22 - g12 * g12
+    l1 = (r1 * g22 - r2 * g12) / det
+    l2 = (g11 * r2 - g12 * r1) / det
+    rr = [r + l1 * x + l2 * y for r, x, y in zip(rho, dc, ds)]
+    if min(rr) <= 1e-6:
+        return []
+    q1 = []
+    px, py = a, 0.0
+    for j in range(k):
+        cx, cy = px - rr[j] * math.cos(th[j]), py - rr[j] * math.sin(th[j])
+        q1.append((cx, cy, rr[j], th[j]))
+        px, py = cx + rr[j] * math.cos(th[j + 1]), cy + rr[j] * math.sin(th[j + 1])
+    db = 0.5 * math.pi / k
+    arcos = [(cx, cy, r + pared, p0, db) for cx, cy, r, p0 in q1]
+    arcos += [(-cx, cy, r + pared, math.pi - p0 - db, db) for cx, cy, r, p0 in q1[::-1]]
+    arcos += [(-cx, -cy, r + pared, math.pi + p0, db) for cx, cy, r, p0 in q1]
+    arcos += [(cx, -cy, r + pared, 2 * math.pi - p0 - db, db) for cx, cy, r, p0 in q1[::-1]]
+    return arcos
+
+
+def geometria(c):
+    """Contorno exterior según la forma (réplica de carrete.modelo.geometria).
+    -> (arcos, caras, redondo, Q, errores)"""
+    forma = c["forma"]
+    if forma not in FORMAS:
+        return None, None, False, None, ["Forma '%s' no válida (%s)." % (forma, ", ".join(FORMAS))]
+    if c["pared"] <= 0:
+        return None, None, False, None, ["El grosor de pared debe ser > 0."]
+    if forma == "redondo":
+        if c["diam_int"] <= 0 or c["diam_int_y"] < 0:
+            return None, None, True, None, ["El diámetro interior debe ser > 0."]
+        arcos = arcos_redondo(c["diam_int"], c["diam_int_y"], c["pared"])
+        if not arcos:
+            return None, None, True, None, ["La elipse es demasiado alargada."]
+        return arcos, list(CARAS), True, None, []
+    R = c["radio_ext"]
+    if R <= 0:
+        return None, None, False, None, ["El radio de acuerdo exterior debe ser > 0."]
+    if forma == "rectangular":
+        A, B = c["ancho_int"] / 2, c["fondo_int"] / 2
+        if A <= 0 or B <= 0:
+            return None, None, False, None, ["Las dimensiones interiores deben ser > 0."]
+        if R > min(A, B) + c["pared"]:
+            return None, None, False, None, ["El radio de acuerdo es mayor que el semieje menor exterior."]
+        Q = [(A, -B), (A, B), (-A, B), (-A, -B)]
+        return arcos_poligono(Q, c["pared"], R)[0], list(CARAS), False, Q, []
+    try:
+        Q = vertices_poligono(c)
+    except (ValueError, ZeroDivisionError):
+        return None, None, False, None, ["Vértices del polígono no válidos (formato 'x1 y1; x2 y2; ...')."]
+    if str(c["vertices"]).strip():
+        if len(Q) < 3:
+            return None, None, False, None, ["El polígono necesita al menos 3 vértices."]
+    elif int(c["lados"]) < 3 or c["entrecaras_int"] <= 0:
+        return None, None, False, None, ["El polígono regular necesita al menos 3 lados y una medida entre caras > 0."]
+    n = len(Q)
+    for k in range(n):
+        (x0, y0), (x1, y1), (x2, y2) = Q[k - 1], Q[k], Q[(k + 1) % n]
+        if math.hypot(x1 - x0, y1 - y0) < 1e-6:
+            return None, None, False, None, ["El polígono tiene vértices repetidos."]
+        if (x1 - x0) * (y2 - y1) - (y1 - y0) * (x2 - x1) <= 1e-9:
+            return None, None, False, None, ["El polígono debe ser convexo."]
+    arcos, nr = arcos_poligono(Q, c["pared"], R)
+    tg = [R * math.tan(x[4] / 2) for x in arcos]
+    p = c["pared"]
+
+    def vext(k):
+        na, nb = nr[k - 1], nr[k]
+        den = 1 + na[0] * nb[0] + na[1] * nb[1]
+        return Q[k][0] + p * (na[0] + nb[0]) / den, Q[k][1] + p * (na[1] + nb[1]) / den
+
+    for k in range(n):
+        k1 = (k + 1) % n
+        Va, Vb = vext(k), vext(k1)
+        if tg[(k - 1) % n] + tg[(k1 - 1) % n] > math.hypot(Vb[0] - Va[0], Vb[1] - Va[1]) + 1e-9:
+            return None, None, False, None, ["El radio de acuerdo no cabe en las caras del polígono."]
+    return arcos, [str(k + 1) for k in range(n)], False, Q, []
+
+
+def resolver_cara(cont, cara):
+    """Etiqueta de cara; en los poligonales +X, +Y, -X, -Y = la cara de normal más próxima."""
+    if cara in cont.caras:
+        return cara
+    if cara in CARAS and cont.normales:
+        th = 0.5 * math.pi * CARAS.index(cara)
+        best = None
+        for lab, ang in cont.normales.items():
+            cs = math.cos(ang - th)
+            if best is None or cs > best[0] + 1e-9:
+                best = (cs, lab)
+        return best[1]
+    return None
 
 
 def leer_parametros():
@@ -169,6 +399,7 @@ def leer_parametros():
             js["cota_calculada"] = "paso" if js["modo_paso"] == "auto" else "margen_sup"
         c.update(js)
     c["nervios"] = int(c["nervios"])
+    c["lados"] = int(c["lados"])
     devs = []
     for d in c["devanados"]:
         d = dict(d)
@@ -181,9 +412,13 @@ def leer_parametros():
 
 def fin_devanado(cont, s0, dirn, vueltas, cara_fin):
     """Recorrido sN hasta el extremo (en el sentido de avance) de la cara de salida más próximo a
-    'vueltas' vueltas (y al menos una vuelta). cara_fin = 'auto' prueba las cuatro caras."""
+    'vueltas' vueltas (y al menos una vuelta). cara_fin = 'auto' prueba todas; en los redondos
+    'auto' da las vueltas exactas."""
     L = cont.L
-    caras = CARAS if cara_fin not in CARAS else (cara_fin,)
+    if cont.redondo and cara_fin == "auto":
+        sN = max(vueltas, 1.0) * L
+        return sN, "%.0f°" % cont.angulo_normal(s0 + dirn * sN)
+    caras = list(cont.caras) if cara_fin == "auto" else [resolver_cara(cont, cara_fin)]
     best = None
     for cf in caras:
         fa, fb = cont.tramo_cara(cf)
@@ -199,27 +434,21 @@ def ext_ranura(c, cont, dd):
     """Prolongación recta de la ranura en cada extremo (réplica de carrete.modelo.ext_ranura)."""
     if str(c["extremos"]).lower().startswith("h"):
         return min(2.0 * dd["rg"], 0.05 * cont.L)
-    R = cont.R
+    R = cont.Rmax
     return math.sqrt((R + dd["F"] + dd["rg"] + 0.5) ** 2 - (R + dd["uc"]) ** 2)
 
 
 def calcular(c):
     """Disposición de los devanados (réplica de carrete.modelo.calcular)."""
-    av, er = [], []
-    a = c["ancho_int"] / 2 + c["pared"]
-    b = c["fondo_int"] / 2 + c["pared"]
-    R = c["radio_ext"]
-    if c["pared"] <= 0:
-        er.append("El grosor de pared debe ser > 0.")
-    if R <= 0:
-        er.append("El radio de acuerdo exterior debe ser > 0.")
-    if R > min(a, b):
-        er.append("El radio de acuerdo es mayor que el semieje menor exterior.")
+    av = []
+    arcos, caras, redondo, Q, er = geometria(c)
     if er:
         return dict(errores=er, avisos=av, devs=[], ventanas=[], pestanas=[])
-    cont = Contorno(a, b, R)
-    r_int = max(R - c["pared"], 0.0)
-    eps = min(0.3, 0.5 * c["pared"], 0.5 * R)
+    cont = Contorno(arcos, caras, redondo)
+    arcos_int = arcos_desplazados(arcos, -c["pared"])
+    cont_int = Contorno(arcos_int, caras, redondo)
+    r_int = cont_int.Rmin if redondo else max(c["radio_ext"] - c["pared"], 0.0)
+    eps = min(0.3, 0.5 * c["pared"], 0.5 * cont.Rmin)
     if not (90 <= c["angulo_c"] <= 300):
         er.append("El ángulo de la C debe estar entre 90° y 300°.")
     if c["fondo_c"] < 0:
@@ -244,19 +473,20 @@ def calcular(c):
         geo.append((d, rg, uc, uc + h))
         if dv["vueltas"] < 1:
             er.append("Devanado %d: el número de vueltas debe ser >= 1." % (i + 1))
-        if dv["cara_inicio"] not in CARAS:
+        if resolver_cara(cont, dv["cara_inicio"]) is None:
             er.append("Devanado %d: cara de inicio '%s' no válida." % (i + 1, dv["cara_inicio"]))
-        if dv["cara_fin"] not in CARAS + ("auto",):
+        if dv["cara_fin"] != "auto" and resolver_cara(cont, dv["cara_fin"]) is None:
             er.append("Devanado %d: cara de fin '%s' no válida." % (i + 1, dv["cara_fin"]))
     if er:
         return dict(errores=er, avisos=av, devs=[], ventanas=[], pestanas=[])
     fines = []
     for dv in devs_in:
         dirn = 1 if str(dv["sentido"]).upper().startswith("D") else -1
-        sa, sb = cont.tramo_cara(dv["cara_inicio"])
+        ci = resolver_cara(cont, dv["cara_inicio"])
+        sa, sb = cont.tramo_cara(ci)
         s0 = sa if dirn > 0 else sb
         sN, cf = fin_devanado(cont, s0, dirn, dv["vueltas"], dv["cara_fin"])
-        fines.append((dirn, s0, sN, cf))
+        fines.append((dirn, s0, sN, cf, ci))
     nreal = [f[2] / cont.L for f in fines]
     seps = [dv["sep_siguiente"] if dv["sep_siguiente"] is not None else c["sep_devanados"]
             for dv in devs_in[:-1]]
@@ -295,12 +525,12 @@ def calcular(c):
     z = e_inf + m_inf
     for i, (dv, g, p, fn) in enumerate(zip(devs_in, geo, pasos, fines)):
         d, rg, uc, F = g
-        dirn, s0, sN, cf = fn
+        dirn, s0, sN, cf, ci = fn
         n = sN / cont.L
         z0 = z + p / 2
         z1 = z0 + n * p
         dd = dict(i=i, n=n, n_ped=dv["vueltas"], dirn=dirn, d=d, rg=rg, uc=uc, F=F, p=p, s0=s0, sN=sN,
-                  z0=z0, z1=z1, ei=z, es=z1 + p / 2, cara_ini=dv["cara_inicio"], cara_fin=cf,
+                  z0=z0, z1=z1, ei=z, es=z1 + p / 2, cara_ini=ci, cara_fin=cf,
                   bi=dv["bridas_inicio"], bf=dv["bridas_fin"])
         if F <= 0:
             er.append("Devanado %d: la C queda sin material." % (i + 1))
@@ -347,40 +577,122 @@ def calcular(c):
                     av.append("Devanado %d: una ranura de brida de %s chocaría con una pestaña." % (dd["i"] + 1, nom))
                     continue
                 ventanas.append((s, zv, dd["i"], tipo))
-    # nervios interiores: n por cara plana interior, repartidos, hasta el núcleo menos la holgura
-    nervios = []
-    Wn, Dn, cabe = nucleo_usado(c, r_int)
-    if (c["nucleo_ancho"] > 0 or c["nucleo_fondo"] > 0) and not cabe:
-        er.append("El núcleo %.2f x %.2f mm no cabe en el interior." % (Wn, Dn))
-    nn = c["nervios"]
-    if nn < 0:
+    # nervios interiores: desde la pared hasta el núcleo menos la holgura
+    if c["nervios"] < 0:
         er.append("El número de nervios por cara no puede ser negativo.")
-    elif nn > 0 and c["nervio_ancho"] <= 0:
+    elif c["nervios"] > 0 and c["nervio_ancho"] <= 0:
         er.append("El ancho de los nervios debe ser > 0.")
-    elif nn > 0 and cabe:
-        A, B = c["ancho_int"] / 2, c["fondo_int"] / 2
-        for eje, caras_, hueco, Lf in (("X", (("+X", 1, 0), ("-X", -1, 0)), A - Wn / 2, 2 * (B - r_int)),
-                                      ("Y", (("+Y", 0, 1), ("-Y", 0, -1)), B - Dn / 2, 2 * (A - r_int))):
-            if nn * c["nervio_ancho"] > Lf + 1e-9:
-                er.append("Los nervios no caben en las caras ±%s." % eje)
-                continue
-            h = hueco - c["nervio_holgura"]
+    nuc = Nucleo(c, cont_int, Q, r_int)
+    nervios = nuc.nervios(H, er, av)
+    return dict(errores=er, avisos=av, cont=cont, cont_int=cont_int, devs=devs, eps=eps, r_int=r_int,
+                ventanas=ventanas, w_vent=w_vent, h_vent=h_vent, pestanas=pestanas, altura=H, margen_inf=m_inf,
+                margen_sup=m_sup, nervios=nervios, nucleo=nuc.usado, forma=c["forma"])
+
+
+def _chaflan(c, h, H):
+    # chaflán como mucho 0,8*h: su plano no debe pasar por la arista de la pared
+    ch = min(c["nervio_chaflan"], 0.8 * h, 0.45 * H)
+    return ch if ch >= 0.01 else 0.0
+
+
+class Nucleo:
+    """Núcleo para los nervios y posición de estos (réplica de carrete.modelo.Nucleo)."""
+
+    def __init__(self, c, cont_int, Q, r_int):
+        self.c, self.ci, self.Q, self.r = c, cont_int, Q, r_int
+        f = c["forma"]
+        if f == "rectangular":
+            W, D, self.cabe = nucleo_usado(c, r_int)
+            self.usado = (W, D)
+            self.dado = c["nucleo_ancho"] > 0 or c["nucleo_fondo"] > 0
+        elif f == "poligonal":
+            n = len(Q)
+            self.nr = normales_poligono(Q)
+            self.beta = [(_ang(*self.nr[k]) - _ang(*self.nr[k - 1])) % (2 * math.pi) for k in range(n)]
+            self.dins = 2 * min(Q[k][0] * self.nr[k][0] + Q[k][1] * self.nr[k][1] for k in range(n))
+            self.dmin = max(r_int * (1 - math.cos(b / 2)) for b in self.beta)
+            self.dado = c["nucleo_ancho"] > 0
+            dn = c["nucleo_ancho"] if self.dado else self.dins - 2 * self.dmin
+            self.delta = (self.dins - dn) / 2
+            self.cabe = self.delta >= self.dmin - 1e-9 and dn > 0
+            self.usado = (dn, dn)
+        else:
+            A = c["diam_int"] / 2
+            B = c["diam_int_y"] / 2 if c["diam_int_y"] > 0 else A
+            self.dado = c["nucleo_ancho"] > 0
+            dn = c["nucleo_ancho"] if self.dado else 2 * min(A, B)
+            self.cabe = dn <= 2 * min(A, B) + 1e-9
+            self.usado = (dn, dn)
+
+    def nervios(self, H, er, av):
+        """-> [(cara, px, py, nx, ny, alto, chaflán)]: (px, py) base del nervio en la cara interior"""
+        c, nn = self.c, self.c["nervios"]
+        out = []
+        if self.dado and not self.cabe:
+            er.append("El núcleo %.2f mm no cabe en el interior." % self.usado[0])
+        if nn <= 0 or c["nervio_ancho"] <= 0 or not self.cabe:
+            return out
+        if c["forma"] == "rectangular":
+            A, B, r_int = c["ancho_int"] / 2, c["fondo_int"] / 2, self.r
+            Wn, Dn = self.usado
+            for eje, caras_, hueco, Lf in (("X", (("+X", 1, 0), ("-X", -1, 0)), A - Wn / 2, 2 * (B - r_int)),
+                                          ("Y", (("+Y", 0, 1), ("-Y", 0, -1)), B - Dn / 2, 2 * (A - r_int))):
+                if nn * c["nervio_ancho"] > Lf + 1e-9:
+                    er.append("Los nervios no caben en las caras ±%s." % eje)
+                    continue
+                h = hueco - c["nervio_holgura"]
+                if h < 0.05:
+                    av.append("El núcleo ya llena el interior en %s: sin nervios en las caras ±%s." % (eje, eje))
+                    continue
+                ch = _chaflan(c, h, H)
+                for cara, nx, ny in caras_:
+                    mitad = A if nx else B
+                    for k in range(nn):
+                        tt = Lf * ((k + 0.5) / nn - 0.5)
+                        out.append((cara, nx * mitad - tt * ny, ny * mitad + tt * nx, float(nx), float(ny), h, ch))
+        elif c["forma"] == "poligonal":
+            Q, n, r_int = self.Q, len(self.Q), self.r
+            h = self.delta - c["nervio_holgura"]
             if h < 0.05:
-                av.append("El núcleo ya llena el interior en %s: sin nervios en las caras ±%s." % (eje, eje))
-                continue
-            # chaflán como mucho 0,8*h: su plano no debe pasar por la arista de la pared
-            ch = min(c["nervio_chaflan"], 0.8 * h, 0.45 * H)
-            ch = ch if ch >= 0.01 else 0.0
-            for cara, nx, ny in caras_:
-                nervios += [(cara, nx, ny, Lf * ((k + 0.5) / nn - 0.5), h, ch) for k in range(nn)]
-    return dict(errores=er, avisos=av, cont=cont, devs=devs, eps=eps, r_int=r_int, ventanas=ventanas,
-                w_vent=w_vent, h_vent=h_vent, pestanas=pestanas, a=a, b=b, R=R, altura=H, margen_inf=m_inf,
-                margen_sup=m_sup, nervios=nervios, nucleo=(Wn, Dn))
+                av.append("El núcleo ya llena el interior: sin nervios.")
+                return out
+            ch = _chaflan(c, h, H)
+            for k in range(n):
+                k1 = (k + 1) % n
+                nx, ny = self.nr[k]
+                tx, ty = -ny, nx
+                t0 = r_int * math.tan(self.beta[k] / 2)
+                t1 = r_int * math.tan(self.beta[k1] / 2)
+                Lf = math.hypot(Q[k1][0] - Q[k][0], Q[k1][1] - Q[k][1]) - t0 - t1
+                if nn * c["nervio_ancho"] > Lf + 1e-9:
+                    er.append("Los nervios no caben en la cara %d." % (k + 1))
+                    continue
+                mx, my = Q[k][0] + (t0 + Lf / 2) * tx, Q[k][1] + (t0 + Lf / 2) * ty
+                for j in range(nn):
+                    tt = Lf * ((j + 0.5) / nn - 0.5)
+                    out.append((str(k + 1), mx + tt * tx, my + tt * ty, nx, ny, h, ch))
+        else:
+            ci = self.ci
+            rc = self.usado[0] / 2
+            if nn * c["nervio_ancho"] > min(ci.L, 2 * math.pi * rc) + 1e-9:
+                er.append("Los nervios no caben alrededor del núcleo.")
+                return out
+            for k in range(nn):
+                px, py, nx, ny, tx, ty = ci.evaluar(ci.L * k / nn)
+                q = px * nx + py * ny
+                hueco = q - math.sqrt(max(q * q - (px * px + py * py) + rc * rc, 0.0))
+                h = hueco - c["nervio_holgura"]
+                if h < 0.05:
+                    if "El núcleo ya llena el interior: sin nervios." not in av:
+                        av.append("El núcleo ya llena el interior: sin nervios.")
+                    continue
+                out.append((str(k + 1), px, py, nx, ny, h, _chaflan(c, h, H)))
+        return out
 
 
 def nucleo_usado(c, r_int):
-    """Núcleo (X, Y) para los nervios: el dado o, donde es 0, el mayor que cabe con esquinas
-    vivas (réplica de carrete.modelo.nucleo_usado). -> (W, D, cabe)"""
+    """Núcleo rectangular (X, Y) para los nervios: el dado o, donde es 0, el mayor que cabe con
+    esquinas vivas (réplica de carrete.modelo.nucleo_usado). -> (W, D, cabe)"""
     A, B, r = c["ancho_int"] / 2, c["fondo_int"] / 2, r_int
     W, D = c["nucleo_ancho"], c["nucleo_fondo"]
 
@@ -429,7 +741,7 @@ def z_guia(cont, dd, sig):
     Fuera de [0, sN] la guía sigue recta con la misma pendiente."""
     u = dd["uc"]
     sc = min(max(sig, 0.0), dd["sN"])
-    lam = sc + (u / cont.R) * dd["dirn"] * (cont.arco_acum(dd["s0"] + dd["dirn"] * sc) - cont.arco_acum(dd["s0"]))
+    lam = sc + u * dd["dirn"] * (cont.giro_acum(dd["s0"] + dd["dirn"] * sc) - cont.giro_acum(dd["s0"]))
     return dd["z0"] + dd["p"] * (lam + sig - sc) / (cont.L + 2 * math.pi * u)
 
 
@@ -464,9 +776,10 @@ def nurbs_guia(cont, dd, u, sa, sb, zoff=0.0):
         if recto or cont.pz[k][0] == "L":
             tramos.append((s1, s2, 0.0))
         else:
-            m = max(1, int(math.ceil(abs(s2 - s1) / cont.R / (math.pi / 16) - 1e-9)))
+            r = cont.pz[k][5]
+            m = max(1, int(math.ceil(abs(s2 - s1) / r / (math.pi / 16) - 1e-9)))
             for j in range(m):
-                tramos.append((s1 + (s2 - s1) * j / m, s1 + (s2 - s1) * (j + 1) / m, (cont.R + u) / cont.R))
+                tramos.append((s1 + (s2 - s1) * j / m, s1 + (s2 - s1) * (j + 1) / m, (r + u) / r))
     cps, kn, t = [], [0.0] * 4, 0.0
 
     def tangente(sg):
@@ -526,32 +839,35 @@ class Constructor:
         self.sk_ptos.name = "Puntos"
 
     # ---- bocetos -------------------------------------------------------------------------
-    def rect_red(self, sk, a, b, r, z):
-        """Rectángulo redondeado centrado en el eje Z (semiejes a, b, radio r) a la altura z."""
+    def contorno(self, sk, u, z):
+        """Contorno de la pared desplazado u (arcos tangentes unidos por rectas; un radio que
+        queda <= 0 es un vértice vivo) a la altura z."""
         m2s = lambda x, y: sk.modelToSketchSpace(P3(x, y, z))
         pts = sk.sketchPoints
         lines, arcs = sk.sketchCurves.sketchLines, sk.sketchCurves.sketchArcs
-        if r < 1e-4:
-            q = [pts.add(m2s(x, y)) for x, y in ((a, -b), (a, b), (-a, b), (-a, -b))]
-            for k in range(4):
-                lines.addByTwoPoints(q[k], q[(k + 1) % 4])
-            return
-        ax, by = a - r, b - r
-        h = math.sqrt(0.5)
-        # esquinas: (centro, inicio, medio, fin) en sentido antihorario
-        esq = [((ax, by), (a, by), (ax + r * h, by + r * h), (ax, b)),
-               ((-ax, by), (-ax, b), (-ax - r * h, by + r * h), (-a, by)),
-               ((-ax, -by), (-a, -by), (-ax - r * h, -by - r * h), (-ax, -b)),
-               ((ax, -by), (ax, -b), (ax + r * h, -by - r * h), (a, -by))]
-        ini = [pts.add(m2s(*e[1])) for e in esq]
-        fin = [pts.add(m2s(*e[3])) if (ax > 1e-6 if k % 2 == 0 else by > 1e-6) else None
-               for k, e in enumerate(esq)]
-        for k, e in enumerate(esq):
-            if fin[k] is None:                      # lado de longitud nula: el arco empalma directo
-                fin[k] = ini[(k + 1) % 4]
-            arcs.addByThreePoints(ini[k], m2s(*e[2]), fin[k])
-            if fin[k] is not ini[(k + 1) % 4]:
-                lines.addByTwoPoints(fin[k], ini[(k + 1) % 4])
+        seq = []        # por arco: (inicio, medio o None si es un vértice vivo, fin)
+        for cx, cy, r, p0, bb in arcos_desplazados(self.lay["cont"].arcos, u):
+            if r < 1e-4:
+                seq.append(((cx, cy), None, (cx, cy)))
+            else:
+                seq.append(tuple((cx + r * math.cos(p0 + f * bb), cy + r * math.sin(p0 + f * bb))
+                                 for f in (0.0, 0.5, 1.0)))
+        n = len(seq)
+        ini = [pts.add(m2s(*q[0])) for q in seq]
+        fin = []
+        for k, q in enumerate(seq):
+            sig = seq[(k + 1) % n][0]
+            if q[1] is None:
+                fin.append(ini[k])
+            elif math.hypot(q[2][0] - sig[0], q[2][1] - sig[1]) < 1e-6:     # recta de longitud nula
+                fin.append(ini[(k + 1) % n])
+            else:
+                fin.append(pts.add(m2s(*q[2])))
+        for k, q in enumerate(seq):
+            if q[1] is not None:
+                arcs.addByThreePoints(ini[k], m2s(*q[1]), fin[k])
+            if fin[k] is not ini[(k + 1) % n]:
+                lines.addByTwoPoints(fin[k], ini[(k + 1) % n])
 
     def perfil_mayor(self, sk, nlazos=None):
         best = None
@@ -586,14 +902,12 @@ class Constructor:
         return pl
 
     def anillo(self, z, h, u_in, u_out, nombre):
-        """Cuerpo nuevo: prisma entre los rectángulos redondeados desplazados u_in y u_out de la
+        """Cuerpo nuevo: prisma entre los contornos desplazados u_in y u_out de la
         cara exterior de la pared, de z a z + h."""
-        lay = self.lay
-        a, b, R = lay["a"], lay["b"], lay["R"]
         sk = self.root.sketches.add(self.plano_horizontal(z, "Base" + nombre))
         sk.name = nombre
-        self.rect_red(sk, a + u_out, b + u_out, R + u_out, z)
-        self.rect_red(sk, a + u_in, b + u_in, R + u_in, z)
+        self.contorno(sk, u_out, z)
+        self.contorno(sk, u_in, z)
         e = self.F.extrudeFeatures.addSimple(self.perfil_mayor(sk, 2), VI(h),
                                              adsk.fusion.FeatureOperations.NewBodyFeatureOperation)
         e.name = nombre
@@ -642,14 +956,13 @@ class Constructor:
         c, lay, cont, F = self.c, self.lay, self.cont, self.F
         root = self.root
         L = cont.L
-        a, b, R = lay["a"], lay["b"], lay["R"]
         NEW = adsk.fusion.FeatureOperations.NewBodyFeatureOperation
 
         # pared
         sk = root.sketches.add(root.xYConstructionPlane)
         sk.name = "Pared"
-        self.rect_red(sk, a, b, R, 0.0)
-        self.rect_red(sk, c["ancho_int"] / 2, c["fondo_int"] / 2, lay["r_int"], 0.0)
+        self.contorno(sk, 0.0, 0.0)
+        self.contorno(sk, -c["pared"], 0.0)
         ext = F.extrudeFeatures.addSimple(self.perfil_mayor(sk, 2), VI(lay["altura"]), NEW)
         ext.name = "Pared"
         pared = ext.bodies.item(0)
@@ -728,10 +1041,7 @@ class Constructor:
         # con chaflanes de entrada; extrusión simétrica a lo ancho unida a la pared. Arranca
         # dentro de la pared (pared / 2) para unirse a ella.
         H, ein = lay["altura"], 0.5 * c["pared"]
-        for k, (cara, nx, ny, t, h, ch) in enumerate(lay["nervios"]):
-            mitad = c["ancho_int"] / 2 if nx else c["fondo_int"] / 2
-            tx, ty = -ny, nx
-            x, y = nx * mitad + t * tx, ny * mitad + t * ty
+        for k, (cara, x, y, nx, ny, h, ch) in enumerate(lay["nervios"]):
             if ch > 1e-6:
                 loc = [(ein, 0.0), (-(h - ch), 0.0), (-h, ch), (-h, H - ch), (-(h - ch), H), (ein, H)]
             else:

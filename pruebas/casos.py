@@ -1,6 +1,7 @@
 """Generador de carretes aleatorios para las pruebas (casos(semilla, n) -> {k: Carrete}).
 
-Cubre todas las opciones: 1-3 devanados, caras y sentidos, pasos y separaciones por devanado,
+Cubre todas las opciones: formas rectangular, redonda (circular o elíptica) y poligonal (regular
+o con vértices dados), 1-3 devanados, caras y sentidos, pasos y separaciones por devanado,
 las cuatro cotas calculadas, extremos helicoidal/plano, pestañas, bridas y nervios con núcleo
 dado o automático, holgura positiva/nula/negativa. Muchos casos salen no válidos a propósito
 (los devanados no caben, etc.): las pruebas comprueban que las tres implementaciones coinciden
@@ -61,4 +62,42 @@ def casos(seed: int, n: int = 120) -> dict:
         c.nucleo_fondo = random.choice([0, 0, c.fondo_int - random.uniform(-0.5, 4)])
         c.nervio_holgura = random.choice([0.1, 0, -0.1, random.uniform(0, 0.5)])
         c.nervio_chaflan = random.choice([0, 0.5, random.uniform(0, 3)])
+    random.seed(seed + 2000)
+    for c in out.values():
+        _forma(c, random.random())
     return out
+
+
+def _forma(c, x):
+    """Cambia a redondo o poligonal parte de los casos (x aleatorio en [0, 1))."""
+    if x < 0.4:
+        return
+    if x < 0.7:
+        c.forma = "redondo"
+        c.diam_int = random.uniform(8, 90)
+        c.diam_int_y = random.choice([0, 0, c.diam_int * random.uniform(0.5, 1.5)])
+        dmin = min(c.diam_int, c.diam_int_y or c.diam_int)
+        c.nucleo_ancho = random.choice([0, dmin - random.uniform(-0.5, 8)])
+        c.nervios = random.choice([0, 0, 3, 4, 6, 8])
+        caras = list(CARAS)
+    else:
+        c.forma = "poligonal"
+        c.radio_ext = random.choice([random.uniform(0.3, 5), c.pared, 2 * c.pared])
+        if random.random() < 0.6:
+            c.lados = random.randint(3, 10)
+            c.entrecaras_int = random.uniform(10, 90)
+            n, din = c.lados, c.entrecaras_int
+        else:
+            n = random.randint(3, 8)
+            a, b = random.uniform(8, 45), random.uniform(8, 45)
+            x0, y0 = random.uniform(-0.2, 0.2) * a, random.uniform(-0.2, 0.2) * b
+            ang = sorted(random.uniform(0, 360) for _ in range(n))
+            import math
+            c.vertices = "; ".join(f"{x0 + a * math.cos(math.radians(t)):.4f} {y0 + b * math.sin(math.radians(t)):.4f}"
+                                   for t in ang)
+            din = 2 * min(a, b) * math.cos(math.pi / n)
+        c.nucleo_ancho = random.choice([0, din - random.uniform(-0.5, 8)])
+        caras = [str(k + 1) for k in range(n)] + list(CARAS)
+    for d in c.devanados:
+        d.cara_inicio = random.choice(caras)
+        d.cara_fin = random.choice(["auto", "auto"] + caras)

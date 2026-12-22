@@ -80,10 +80,8 @@ EN = {
     "Cota calculada '{cota}' no válida ({lista}).": "Invalid computed dimension '{cota}' ({lista}).",
     "Las pestañas necesitan espesor y vuelo > 0.": "Flanges need thickness and overhang > 0.",
     "Devanado {i}: el número de vueltas debe ser >= 1.": "Winding {i}: the number of turns must be >= 1.",
-    "Devanado {i}: cara de inicio '{cara}' no válida (+X, +Y, -X, -Y).":
-        "Winding {i}: invalid start face '{cara}' (+X, +Y, -X, -Y).",
-    "Devanado {i}: cara de fin '{cara}' no válida (auto, +X, +Y, -X, -Y).":
-        "Winding {i}: invalid end face '{cara}' (auto, +X, +Y, -X, -Y).",
+    "Devanado {i}: cara de inicio '{cara}' no válida ({lista}).": "Winding {i}: invalid start face '{cara}' ({lista}).",
+    "Devanado {i}: cara de fin '{cara}' no válida ({lista}).": "Winding {i}: invalid end face '{cara}' ({lista}).",
     "No cabe: con pared mínima entre ranuras de {land:.2f} mm faltan {falta:.1f} mm de altura "
     "(o sobran vueltas / márgenes).":
         "Does not fit: with a minimum wall of {land:.2f} mm between grooves, {falta:.1f} mm of height "
@@ -124,8 +122,8 @@ EN = {
         "The ribs do not fit on the ±{eje} faces: {n} x {a:g} mm > {L:.2f} mm of flat face.",
     "El núcleo ya llena el interior en {eje} (hueco {h:.2f} mm): sin nervios en las caras ±{eje}.":
         "The core already fills the inside along {eje} (gap {h:.2f} mm): no ribs on the ±{eje} faces.",
-    "La brida no pasa por dentro en las caras ±{eje}: hueco pared-núcleo {h:.2f} mm < espesor {e:g} mm.":
-        "The tie cannot pass inside on the ±{eje} faces: wall-core gap {h:.2f} mm < thickness {e:g} mm.",
+    "La brida no pasa por dentro en la cara {cara}: hueco pared-núcleo {h:.2f} mm < espesor {e:g} mm.":
+        "The tie cannot pass inside on face {cara}: wall-core gap {h:.2f} mm < thickness {e:g} mm.",
     "Un nervio de la cara {cara} tapa el paso de una brida del devanado {i}.":
         "A rib on face {cara} blocks the path of a tie of winding {i}.",
     # ------------------------------------------------------------------ modelo: resumen
@@ -259,7 +257,6 @@ EN = {
     "Arrastra para girar": "Drag to rotate",
     "Secciones": "Sections",
     "Valores no válidos: ": "Invalid values: ",
-    "Núcleo {w:.2f} x {d:.2f} mm; nervios de {altos}": "Core {w:.2f} x {d:.2f} mm; ribs {altos}",
     "Núcleo máximo con esquinas vivas: {w:.2f} x {d:.2f} mm": "Largest core with sharp corners: {w:.2f} x {d:.2f} mm",
     "Hay errores": "There are errors",
     "ERROR al construir: {e}": "ERROR while building: {e}",
@@ -293,4 +290,52 @@ EN = {
     "Script de Fusion": "Fusion script",
     "Script guardado en la carpeta {r}": "Script saved in folder {r}",
     "Parámetros": "Parameters",
+    # formas: redondo (circular o elíptico) y poligonal (regular o irregular)
+    "Rectangular": "Rectangular",
+    "Redondo": "Round",
+    "Poligonal": "Polygonal",
+    "Diámetro interior (mm)": "Inner diameter (mm)",
+    "Diámetro interior en X (mm)": "Inner diameter in X (mm)",
+    "Diámetro interior en Y (mm)": "Inner diameter in Y (mm)",
+    "Elíptico (avanzado)": "Elliptical (advanced)",
+    "Número de lados": "Number of sides",
+    "Interior entre caras (mm)": "Inner across flats (mm)",
+    "Polígono irregular (avanzado)": "Irregular polygon (advanced)",
+    "Vértices interiores x y; … (mm)": "Inner vertices x y; … (mm)",
+    "Esquinas vivas de la cara interior, polígono convexo; la cara 1 va del vértice 1 al 2.":
+        "Sharp corners of the inner face, convex polygon; face 1 runs from vertex 1 to vertex 2.",
+    "Nervios en total (0 = sin nervios)": "Total ribs (0 = no ribs)",
+    "Diámetro del núcleo (mm, 0 = el mayor que cabe)": "Core diameter (mm, 0 = largest that fits)",
+    "Núcleo entre caras (mm, 0 = el mayor que cabe)": "Core across flats (mm, 0 = largest that fits)",
+    "Forma '{f}' no válida ({lista}).": "Invalid shape '{f}' ({lista}).",
+    "El diámetro interior debe ser > 0.": "The inner diameter must be > 0.",
+    "La elipse es demasiado alargada.": "The ellipse is too elongated.",
+    "Las dimensiones interiores deben ser > 0.": "The inner dimensions must be > 0.",
+    "Vértices del polígono no válidos (formato 'x1 y1; x2 y2; ...').":
+        "Invalid polygon vertices (format 'x1 y1; x2 y2; ...').",
+    "El polígono necesita al menos 3 vértices.": "The polygon needs at least 3 vertices.",
+    "El polígono regular necesita al menos 3 lados y una medida entre caras > 0.":
+        "The regular polygon needs at least 3 sides and an across-flats size > 0.",
+    "El polígono tiene vértices repetidos.": "The polygon has repeated vertices.",
+    "El polígono debe ser convexo.": "The polygon must be convex.",
+    "El radio de acuerdo no cabe en las caras del polígono.": "The fillet radius does not fit on the polygon faces.",
+    "El núcleo de {w:.2f} mm no cabe en el interior (máximo {m:.2f} mm).":
+        "The {w:.2f} mm core does not fit inside (maximum {m:.2f} mm).",
+    "El núcleo ya llena el interior (hueco {h:.2f} mm): sin nervios.":
+        "The core already fills the inside (gap {h:.2f} mm): no ribs.",
+    "Los nervios no caben en la cara {cara}: {n} x {a:g} mm > {L:.2f} mm de cara plana.":
+        "The ribs do not fit on face {cara}: {n} x {a:g} mm > {L:.2f} mm of flat face.",
+    "Los nervios no caben: {n} x {a:g} mm > {L:.2f} mm de contorno alrededor del núcleo.":
+        "The ribs do not fit: {n} x {a:g} mm > {L:.2f} mm of perimeter around the core.",
+    "Exterior pared: {a:.2f} x {b:.2f} mm (redondo)": "Wall outside: {a:.2f} x {b:.2f} mm (round)",
+    "Exterior pared: {n} lados, envolvente {a:.2f} x {b:.2f} mm, R={R:.2f}, radio interior {r:.2f}":
+        "Wall outside: {n} sides, envelope {a:.2f} x {b:.2f} mm, R={R:.2f}, inner radius {r:.2f}",
+    "Núcleo máx. (esquinas vivas): {w:.2f} mm entre caras": "Max. core (sharp corners): {w:.2f} mm across flats",
+    "Núcleo máx.: diámetro {w:.2f} mm": "Max. core: diameter {w:.2f} mm",
+    "Núcleo máximo con esquinas vivas: {w:.2f} mm entre caras": "Largest core with sharp corners: {w:.2f} mm across flats",
+    "Núcleo máximo: diámetro {w:.2f} mm": "Largest core: diameter {w:.2f} mm",
+    "Nervios: {n} por cara de {a:g} mm, alto {altos} mm (núcleo {w:.2f} mm entre caras, holgura {g:g})":
+        "Ribs: {n} per face, {a:g} mm wide, height {altos} mm (core {w:.2f} mm across flats, clearance {g:g})",
+    "Nervios: {n} de {a:g} mm, alto {altos} mm (núcleo de diámetro {w:.2f}, holgura {g:g})":
+        "Ribs: {n}, {a:g} mm wide, height {altos} mm (core diameter {w:.2f}, clearance {g:g})",
 }

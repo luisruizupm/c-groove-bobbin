@@ -26,9 +26,13 @@ Usa `ejemplos/dos_devanados.json` como modelo completo.
 
 | Clave | Def. | Significado y pistas |
 |---|---|---|
-| `ancho_int`, `fondo_int` | 79.2, 46.5 | Interior libre en X e Y (mm). Ver "Desde el núcleo" más abajo |
+| `forma` | "rectangular" | `"rectangular"`, `"redondo"` (núcleo redondo o elíptico) o `"poligonal"` (núcleo escalonado o hexagonal…) |
+| `ancho_int`, `fondo_int` | 79.2, 46.5 | Rectangular: interior libre en X e Y (mm). Ver "Desde el núcleo" más abajo |
+| `diam_int`, `diam_int_y` | 50, 0 | Redondo: diámetro interior; `diam_int_y` > 0 lo hace elíptico |
+| `lados`, `entrecaras_int` | 6, 50 | Poligonal regular: lados y distancia interior entre caras (la cara 1 mira a +X) |
+| `vertices` | "" | Poligonal irregular: `"x1 y1; x2 y2; ..."` interior de esquinas vivas, convexo; manda sobre `lados` |
 | `pared` | 1.0 | Grosor de pared (1–1,5 para FDM) |
-| `radio_ext` | 4.0 | Radio de acuerdo exterior. El interior tiene radio `radio_ext − pared` (vivo si ≤ 0) |
+| `radio_ext` | 4.0 | Radio de acuerdo exterior (rectangular y poligonal). El interior tiene radio `radio_ext − pared` (vivo si ≤ 0) |
 | `altura` | 90 | Altura total (dato o calculada, según `cota_calculada`) |
 | `diam_cable` | 4.6 | Diámetro del cable (global; cada devanado puede tener el suyo) |
 | `holgura` | 0.2 | Holgura radial cable-ranura |
@@ -42,9 +46,9 @@ Usa `ejemplos/dos_devanados.json` como modelo completo.
 | `brida_ancho`, `brida_espesor`, `brida_holgura`, `brida_dist` | 4.6, 1.1, 0.2, 1.0 | Ranuras para bridas junto a la entrada y la salida del cable |
 | `pestana_inf`, `pestana_sup`, `pestana_entre` | false | Pestañas horizontales |
 | `pestana_vuelo`, `pestana_espesor` | 4.0, 1.0 | Cuánto sobresalen y su espesor |
-| `nervios` | 0 | Nervios interiores por cara (1–2) que tocan el núcleo para que el carrete no baile |
+| `nervios` | 0 | Nervios interiores por cara (1–2) que tocan el núcleo para que el carrete no baile; en los redondos, en total (4–8) |
 | `nervio_ancho`, `nervio_holgura`, `nervio_chaflan` | 2.0, 0.1, 0.5 | Holgura negativa = apriete |
-| `nucleo_ancho`, `nucleo_fondo` | 0, 0 | Núcleo real (X, Y) para los nervios. 0 = el mayor que cabe |
+| `nucleo_ancho`, `nucleo_fondo` | 0, 0 | Núcleo real (X, Y) para los nervios. 0 = el mayor que cabe. Redondo: `nucleo_ancho` = diámetro del núcleo (con 0 no hay hueco para nervios); poligonal: entre caras de un núcleo de la misma forma |
 | `res_angulo`, `res_circulo` | 5, 40 | Resolución, solo del STL de Python |
 | `devanados` | [{vueltas: 11}] | Lista de abajo arriba; las claves de cada devanado van en la tabla siguiente |
 
@@ -54,8 +58,8 @@ Claves de cada devanado:
 |---|---|---|
 | `vueltas` | 10 | Vueltas pedidas. El devanado termina en el extremo de una cara, así que las reales se aproximan a estas |
 | `sentido` | "D" | "D" (antihorario al subir, visto desde +Z) o "I" |
-| `cara_inicio` | "-Y" | Cara por la que entra el cable: "+X", "+Y", "-X" o "-Y" |
-| `cara_fin` | "auto" | Cara de salida. "auto" toma la de vueltas más próximas; para que salga por el mismo lado, igual a `cara_inicio` |
+| `cara_inicio` | "-Y" | Cara por la que entra el cable: "+X", "+Y", "-X" o "-Y"; en los poligonales "1", "2"… (o +X… = la cara más próxima) |
+| `cara_fin` | "auto" | Cara de salida. "auto" toma la de vueltas más próximas (en los redondos, las vueltas exactas); para que salga por el mismo lado, igual a `cara_inicio` |
 | `diam_cable` | null | Si es null usa el global |
 | `paso` | null | Si es null y la cota no es "paso", vale 2·rg + max(land_min, 1) |
 | `sep_siguiente` | null | Si es null usa `sep_devanados` |
